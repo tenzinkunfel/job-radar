@@ -4,29 +4,33 @@ import L from 'leaflet';
 import { Layers } from 'lucide-react';
 
 const MAP_STYLES = {
-  positron: {
-    name: 'Positron',
-    url: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
-    subdomains: 'abcd'
-  },
-  voyager: {
-    name: 'Voyager',
-    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
-    subdomains: 'abcd'
-  },
-  dark: {
-    name: 'Dark Matter',
-    url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
-    subdomains: 'abcd'
-  },
   osm: {
-    name: 'Streets (OSM)',
+    name: 'Standard (OSM)',
     url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-    subdomains: 'abc'
+    subdomains: 'abc',
+    maxZoom: 19
+  },
+  canvas: {
+    name: 'Minimal Light',
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+    attribution: '&copy; Esri, HERE, Garmin, USGS',
+    subdomains: '',
+    maxZoom: 16
+  },
+  streets: {
+    name: 'Detailed Streets',
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+    attribution: '&copy; Esri, HERE, Garmin, FAO, NOAA',
+    subdomains: '',
+    maxZoom: 18
+  },
+  satellite: {
+    name: 'Satellite View',
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    attribution: '&copy; Esri, Maxar, Earthstar Geographics',
+    subdomains: '',
+    maxZoom: 18
   }
 };
 
@@ -177,9 +181,9 @@ export default function MapView({
   onUserPinDragEnd,
   flyToTrigger
 }) {
-  const [mapStyleKey, setMapStyleKey] = useState('positron');
+  const [mapStyleKey, setMapStyleKey] = useState('osm');
   const [showStyleMenu, setShowStyleMenu] = useState(false);
-  const currentStyle = MAP_STYLES[mapStyleKey] || MAP_STYLES.positron;
+  const currentStyle = MAP_STYLES[mapStyleKey] || MAP_STYLES.osm;
 
   const userCoords = useMemo(() => [userLocation.lat, userLocation.lon], [userLocation.lat, userLocation.lon]);
   
@@ -211,13 +215,13 @@ export default function MapView({
         markerZoomAnimation={true}
         className="w-full h-full min-h-screen overflow-hidden"
       >
-        {/* Production CARTO / OSM TileLayer with keepBuffer=12 and updateWhenIdle=false */}
+        {/* Zero-Watermark OpenStreetMap / Esri TileLayer with keepBuffer=12 */}
         <TileLayer
           key={mapStyleKey}
           url={currentStyle.url}
           attribution={currentStyle.attribution}
-          subdomains={currentStyle.subdomains}
-          maxZoom={19}
+          subdomains={currentStyle.subdomains || 'abc'}
+          maxZoom={currentStyle.maxZoom || 19}
           minZoom={3}
           tileSize={256}
           keepBuffer={12}
