@@ -40,12 +40,18 @@ function MapController({ center, zoom, selectedJob }) {
   return null;
 }
 
-// Controller to handle user clicks directly on the map to set a new radar center point
-function MapClickHandler({ onMapClick }) {
+// Map Events Handler to detect pan/drag completion (moveend) and user clicks (just like Uber/Google Maps)
+function MapEventsHandler({ onLocationChange }) {
   useMapEvents({
+    moveend: (e) => {
+      const center = e.target.getCenter();
+      if (onLocationChange) {
+        onLocationChange(center.lat, center.lng);
+      }
+    },
     click: (e) => {
-      if (onMapClick) {
-        onMapClick(e.latlng.lat, e.latlng.lng);
+      if (onLocationChange) {
+        onLocationChange(e.latlng.lat, e.latlng.lng);
       }
     }
   });
@@ -142,7 +148,9 @@ export default function MapView({
 
         {/* Map Programmatic Controller */}
         <MapController center={userLocation} zoom={15} selectedJob={selectedJob} />
-        <MapClickHandler onMapClick={onMapCenterChange} />
+
+        {/* Real-time Map Movement & Click Handler (Uber/Google Maps style) */}
+        <MapEventsHandler onLocationChange={onMapCenterChange} />
 
         {/* Radar Radius Circle Boundary */}
         <Circle

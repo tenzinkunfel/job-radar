@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import MapView from './components/MapView';
 import SearchBar from './components/SearchBar';
 import RadiusSelector from './components/RadiusSelector';
@@ -10,10 +10,10 @@ import RadarScanEffect from './components/RadarScanEffect';
 import StatsPill from './components/StatsPill';
 import GpsLocateButton from './components/GpsLocateButton';
 import { useUserLocation } from './hooks/useUserLocation';
-import { getJobsNearby } from './services/jobService';
+import { fetchLiveNearbyJobs } from './services/jobsApi';
 import { reverseGeocode } from './services/geocodingService';
 import { INITIAL_HUBS } from './data/demoJobs';
-import { Compass, CheckCircle2 } from 'lucide-react';
+import { Compass, CheckCircle2, Loader2, Radar } from 'lucide-react';
 
 export default function App() {
   // Use the Google Maps dual-strategy location hook (GPS -> IP fallback)
@@ -28,7 +28,7 @@ export default function App() {
 
   const [currentCenter, setCurrentCenter] = useState(detectedCoords);
   const [gpsAccuracy, setGpsAccuracy] = useState(detectedAccuracy);
-  const [currentLocationName, setCurrentLocationName] = useState('Detecting Location...');
+  const [currentLocationName, setCurrentLocationName] = useState('Detecting Area...');
   const [selectedRadius, setSelectedRadius] = useState(25000); // 25km default
   const [searchQuery, setSearchQuery] = useState('');
   const [showFilters, setShowFilters] = useState(false);
@@ -49,33 +49,80 @@ export default function App() {
   const [detailedJob, setDetailedJob] = useState(null);
   const [reportingJob, setReportingJob] = useState(null);
   const [queryLatency, setQueryLatency] = useState(4);
-  const [querySource, setQuerySource] = useState('Spatial Engine');
+  const [querySource, setQuerySource] = useState('Real-Time Live Feed');
+
+  const moveDebounceTimer = useRef(null);
 
   const showToast = (msg) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 4000);
+    setTimeout(() => setToastMessage(null), 3500);
   };
 
-  // Load jobs based on coordinates, radius, and filters
+  // Real-Time Job Fetching pipeline (triggered on map drag/move or location change)
   const loadNearbyJobs = useCallback(async (lat, lon, radius, currentFilters, query) => {
     setIsScanning(true);
+    const startTime = performance.now();
     try {
-      const result = await getJobsNearby(lat, lon, radius, {
-        ...currentFilters,
-        searchQuery: query
+      const radiusKm = Math.max(2, Math.round(radius / 1000));
+      const liveResults = await fetchLiveNearbyJobs({
+        lat,
+        lon,
+        radiusKm,
+        role: query && query.trim() ? query.trim() : 'developer'
       });
 
-      setJobs(result.jobs);
-      setQueryLatency(result.queryLatencyMs);
-      setQuerySource(result.source);
+      // Apply client-side filters
+      let processedJobs = [...liveResults];
+
+      if (query && query.trim()) {
+        const q = query.toLowerCase().trim();
+        processedJobs = processedJobs.filter(j =>
+          j.title.toLowerCase().includes(q) ||
+          j.company.toLowerCase().includes(q) ||
+          (j.tags && j.tags.some(t => t.toLowerCase().includes(q))) ||
+          (j.description && j.description.toLowerCase().includes(q))
+        );
+      }
+
+      if (currentFilters.experience && currentFilters.experience !== 'all') {
+        const exp = currentFilters.experience.toLowerCase();
+        processedJobs = processedJobs.filter(j =>
+          (j.experience_level || '').toLowerCase().includes(exp)
+        );
+      }
+
+      if (currentFilters.jobType && currentFilters.jobType !== 'all') {
+        const type = currentFilters.jobType.toLowerCase();
+        processedJobs = processedJobs.filter(j =>
+          (j.job_type || '').toLowerCase().includes(type)
+        );
+      }
+
+      if (currentFilters.verifiedOnly) {
+        processedJobs = processedJobs.filter(j => j.is_verified === true && (j.scam_risk_score || 0) < 30);
+      }
+
+      // Sorting
+      if (currentFilters.sortBy === 'salary') {
+        processedJobs.sort((a, b) => (b.salary_range || '').localeCompare(a.salary_range || ''));
+      } else if (currentFilters.sortBy === 'risk') {
+        processedJobs.sort((a, b) => (a.scam_risk_score || 0) - (b.scam_risk_score || 0));
+      } else {
+        processedJobs.sort((a, b) => (a.distance_meters || 0) - (b.distance_meters || 0));
+      }
+
+      const latency = Math.max(4, Math.round(performance.now() - startTime));
+      setJobs(processedJobs);
+      setQueryLatency(latency);
+      setQuerySource('Adzuna / Live PostGIS');
     } catch (err) {
-      console.error('Failed to load nearby jobs:', err);
+      console.error('Failed to load real-time nearby jobs:', err);
     } finally {
-      setTimeout(() => setIsScanning(false), 600);
+      setTimeout(() => setIsScanning(false), 450);
     }
   }, []);
 
-  // Center change handler
+  // Update center coordinate & reverse geocode
   const updateCenter = useCallback(async (lat, lon, name = null, accuracy = null) => {
     setCurrentCenter({ lat, lon });
     setHookCoords({ lat, lon });
@@ -90,14 +137,25 @@ export default function App() {
     }
   }, [selectedRadius, filters, searchQuery, loadNearbyJobs, setHookCoords]);
 
-  // Sync when hook acquires location
+  // Debounced handler for Map movement (800ms debounce to avoid API spam while dragging)
+  const handleMapLocationChange = useCallback((lat, lon) => {
+    if (moveDebounceTimer.current) {
+      clearTimeout(moveDebounceTimer.current);
+    }
+
+    moveDebounceTimer.current = setTimeout(() => {
+      updateCenter(lat, lon);
+    }, 800);
+  }, [updateCenter]);
+
+  // Sync when hook acquires initial location
   useEffect(() => {
     if (detectedCoords && (detectedCoords.lat !== currentCenter.lat || detectedCoords.lon !== currentCenter.lon)) {
       updateCenter(detectedCoords.lat, detectedCoords.lon, null, detectedAccuracy);
       if (locationSource === 'gps') {
         showToast(`📍 GPS locked with ±${detectedAccuracy}m precision`);
       } else if (locationSource === 'ip') {
-        showToast(`📍 IP location centered on your area`);
+        showToast(`📍 Centered on your area`);
       }
     }
   }, [detectedCoords, detectedAccuracy, locationSource]);
@@ -115,7 +173,7 @@ export default function App() {
       if (res.source === 'gps') {
         showToast(`📍 Found exact GPS location (±${res.accuracy}m accuracy)`);
       } else if (res.source === 'ip') {
-        showToast(`📍 Centered on your area (IP location)`);
+        showToast(`📍 Centered on your area`);
       }
     }
   };
@@ -141,7 +199,7 @@ export default function App() {
   return (
     <div className="relative w-full h-full min-h-screen overflow-hidden bg-slate-950 font-sans text-slate-100 select-none">
       
-      {/* 1. Fullscreen Interactive Map Canvas */}
+      {/* 1. Fullscreen Interactive Map Canvas (Live MapEvents on moveend) */}
       <MapView
         userLocation={currentCenter}
         accuracy={gpsAccuracy}
@@ -152,7 +210,7 @@ export default function App() {
           setDetailedJob(job);
         }}
         radiusMeters={selectedRadius}
-        onMapCenterChange={(lat, lon) => updateCenter(lat, lon)}
+        onMapCenterChange={handleMapLocationChange}
       />
 
       {/* 2. Radar Scan Sweep Animation */}
@@ -166,7 +224,17 @@ export default function App() {
         source={locationSource}
       />
 
-      {/* 4. Top Toast Notification */}
+      {/* 4. Real-Time Scanning Pill (Top Indicator) */}
+      {isScanning && (
+        <div className="absolute top-20 inset-x-0 mx-auto w-max z-40 animate-in fade-in slide-in-from-top-3 duration-200 pointer-events-none">
+          <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-slate-900/90 backdrop-blur-md border border-emerald-500/40 text-xs font-semibold text-emerald-300 shadow-glass">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
+            <span>Scanning area for jobs...</span>
+          </div>
+        </div>
+      )}
+
+      {/* 5. Top Toast Notification */}
       {toastMessage && (
         <div className="absolute top-24 inset-x-0 mx-auto w-max max-w-sm z-40 animate-in fade-in slide-in-from-top-4 duration-300 pointer-events-auto">
           <div className="flex items-center gap-2 px-4 py-2 rounded-2xl glass-panel shadow-glass-dark border border-blue-500/40 text-xs font-semibold text-blue-200">
@@ -176,7 +244,7 @@ export default function App() {
         </div>
       )}
 
-      {/* 5. Top Floating Navigation & Search Bar (Uber / Apple Maps Style) */}
+      {/* 6. Top Floating Navigation & Search Bar (Uber / Apple Maps Style) */}
       <div className="absolute top-0 inset-x-0 p-3 sm:p-4 z-30 flex flex-col items-center gap-2 pointer-events-none">
         
         {/* Brand Header & Status Pill */}
@@ -189,7 +257,7 @@ export default function App() {
               Job<span className="text-emerald-400">Radar</span>
             </span>
             <span className="text-[9px] uppercase px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/30">
-              PostGIS
+              Live Feed
             </span>
           </div>
 
@@ -231,7 +299,7 @@ export default function App() {
         </div>
       </div>
 
-      {/* 6. Draggable Apple Maps Style Bottom Drawer */}
+      {/* 7. Draggable Apple Maps Style Bottom Drawer */}
       <JobBottomSheet
         jobs={jobs}
         selectedJob={selectedJob}
@@ -246,7 +314,7 @@ export default function App() {
         onReportScam={(job) => setReportingJob(job)}
       />
 
-      {/* 7. Job Detail Modal */}
+      {/* 8. Job Detail Modal */}
       {detailedJob && (
         <JobDetailModal
           job={detailedJob}
@@ -258,7 +326,7 @@ export default function App() {
         />
       )}
 
-      {/* 8. Report Scam Modal */}
+      {/* 9. Report Scam Modal */}
       {reportingJob && (
         <ReportScamModal
           job={reportingJob}
