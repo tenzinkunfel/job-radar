@@ -4,6 +4,8 @@
  * for demonstrating the automated Anti-Scam scoring engine.
  */
 
+import liveJobsData from './live_jobs.json';
+
 export const INITIAL_HUBS = [
   { name: 'Bengaluru (Koramangala/HSR)', lat: 12.9352, lon: 77.6245, zoom: 14, country: 'India' },
   { name: 'San Francisco (SoMa/Mission)', lat: 37.7749, lon: -122.4194, zoom: 14, country: 'USA' },
@@ -13,7 +15,7 @@ export const INITIAL_HUBS = [
   { name: 'Singapore (One-North/CBD)', lat: 1.2966, lon: 103.7874, zoom: 14, country: 'Singapore' },
 ];
 
-export const DEMO_JOBS = [
+export const DEMO_JOBS_SEED = [
   // ================= BENGALURU HUB =================
   {
     id: 'bengaluru-1',
@@ -345,3 +347,7 @@ export const DEMO_JOBS = [
     ats_source: 'Greenhouse'
   }
 ];
+
+const liveListings = Array.isArray(liveJobsData) ? liveJobsData : [];
+export const DEMO_JOBS = [...liveListings, ...DEMO_JOBS_SEED];
+

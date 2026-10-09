@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "ingest": "node scripts/ingest_jobs.js"
+    "ingest": "node scripts/ingest_jobs.js",
+    "fetch:jobs": "node scripts/fetch_live_jobs.js"
   },
   "dependencies": {
     "@maplibre/maplibre-gl-leaflet": "^0.1.4",
