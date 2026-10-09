@@ -8,7 +8,6 @@ const CARTO_KEY = import.meta.env.VITE_CARTO_API_KEY || 'cb1_4f9y_1_217288460ae1
 function MapResizeHandler() {
   const map = useMap();
   useEffect(() => {
-    // Invalidate map size after DOM mount and transitions to prevent unloaded gray tiles
     const timer = setTimeout(() => {
       map.invalidateSize();
     }, 250);
@@ -17,23 +16,22 @@ function MapResizeHandler() {
   return null;
 }
 
-// Leaflet Auto-Pan Component listening to user location updates
-function FlyToUser({ coords }) {
+// Fly-To Controller: Smoothly flies to new coordinates with { duration: 1.2 } at zoom 14
+function FlyToController({ center, triggerId }) {
   const map = useMap();
   useEffect(() => {
-    if (coords && coords.lat && coords.lon) {
-      map.flyTo([coords.lat, coords.lon], 14, { duration: 1.5 });
+    if (center && center.lat && center.lon) {
+      map.flyTo([center.lat, center.lon], 14, { duration: 1.2 });
     }
-  }, [coords, map]);
+  }, [center?.lat, center?.lon, triggerId, map]);
   return null;
 }
 
-// Controller to programmatically pan/fly map when selected job changes
+// Controller to programmatically focus selected job
 function JobFocusController({ selectedJob }) {
   const map = useMap();
-
   useEffect(() => {
-    if (selectedJob) {
+    if (selectedJob && selectedJob.latitude && selectedJob.longitude) {
       map.flyTo([selectedJob.latitude, selectedJob.longitude], Math.max(map.getZoom(), 15), {
         animate: true,
         duration: 1.2,
@@ -41,11 +39,10 @@ function JobFocusController({ selectedJob }) {
       });
     }
   }, [selectedJob, map]);
-
   return null;
 }
 
-// Map Events Handler to detect pan/drag completion (moveend) and user clicks (just like Uber/Google Maps)
+// Map Events Handler to detect pan/drag completion (moveend) and canvas clicks
 function MapEventsHandler({ onLocationChange }) {
   useMapEvents({
     moveend: (e) => {
@@ -64,13 +61,44 @@ function MapEventsHandler({ onLocationChange }) {
 }
 
 /**
+ * Minor Spiral Jitter (0.001 deg offset) to prevent marker overlap & stacking
+ * Distributes overlapping coordinates along a smooth sunflower golden angle spiral
+ */
+function applySpiralJitter(jobsList) {
+  if (!Array.isArray(jobsList)) return [];
+  const coordMap = new Map();
+  return jobsList.map((job) => {
+    const lat = Number(job.latitude || job.lat || 0);
+    const lon = Number(job.longitude || job.lon || 0);
+    if (!lat || !lon) return job;
+
+    const key = `${lat.toFixed(3)},${lon.toFixed(3)}`;
+    const count = coordMap.get(key) || 0;
+    coordMap.set(key, count + 1);
+
+    if (count === 0) return job;
+
+    // Minor spiral offset (0.001 deg ~ 110m)
+    const angle = count * 2.39996; // Golden angle in radians (~137.5 deg)
+    const radius = 0.001 * Math.sqrt(count);
+    const latOffset = Math.sin(angle) * radius;
+    const lonOffset = (Math.cos(angle) * radius) / Math.cos((lat * Math.PI) / 180);
+
+    return {
+      ...job,
+      latitude: lat + latOffset,
+      longitude: lon + lonOffset
+    };
+  });
+}
+
+/**
  * Creates custom HTML divIcon for job markers
  */
 function createJobMarkerIcon(job, isSelected) {
   const isScam = (job.scam_risk_score || 0) >= 50;
   const isCaution = (job.scam_risk_score || 0) >= 20 && (job.scam_risk_score || 0) < 50;
 
-  // Extract short salary label for the pin
   let salaryLabel = job.salary_range || job.salary || 'Apply';
   if (salaryLabel.includes('-')) {
     salaryLabel = salaryLabel.split('-')[0].trim();
@@ -103,13 +131,13 @@ function createJobMarkerIcon(job, isSelected) {
 }
 
 /**
- * Custom User GPS Marker Icon (Google Maps Style Blue Pulse)
+ * Custom User Location Pin Icon (Google Maps Style Blue Pulse + Draggable Indicator)
  */
-const userGpsIcon = L.divIcon({
+export const userLocationIcon = L.divIcon({
   className: 'radar-custom-marker',
-  html: `<div class="user-gps-pulse"></div>`,
-  iconSize: [22, 22],
-  iconAnchor: [11, 11]
+  html: `<div class="user-gps-pulse" title="Drag to manually calibrate your exact location"></div>`,
+  iconSize: [24, 24],
+  iconAnchor: [12, 12]
 });
 
 export default function MapView({
@@ -119,50 +147,67 @@ export default function MapView({
   selectedJob,
   onSelectJob,
   radiusMeters = 25000,
-  onMapCenterChange
+  onMapCenterChange,
+  onUserPinDragEnd,
+  flyToTrigger
 }) {
-  const defaultPosition = useMemo(() => [userLocation.lat, userLocation.lon], [userLocation.lat, userLocation.lon]);
+  const userCoords = useMemo(() => [userLocation.lat, userLocation.lon], [userLocation.lat, userLocation.lon]);
+  
+  // Apply anti-overlap spiral jitter to job markers
+  const jitteredJobs = useMemo(() => applySpiralJitter(jobs), [jobs]);
+
+  const handleMarkerDragEnd = (e) => {
+    const { lat, lng } = e.target.getLatLng();
+    if (onUserPinDragEnd) {
+      onUserPinDragEnd(lat, lng);
+    } else if (onMapCenterChange) {
+      onMapCenterChange(lat, lng);
+    }
+  };
 
   return (
     <div className="absolute inset-0 w-full h-full min-h-screen overflow-hidden z-0">
       <MapContainer
-        center={defaultPosition}
+        center={userCoords}
         zoom={14}
         scrollWheelZoom={true}
         zoomControl={false}
         preferCanvas={true}
+        wheelDebounceTime={40}
+        wheelPxPerZoomLevel={120}
+        zoomSnap={0.25}
+        zoomDelta={0.5}
         zoomAnimation={true}
         markerZoomAnimation={true}
-        wheelDebounceTime={80}
         className="w-full h-full min-h-screen overflow-hidden"
       >
-        {/* Production CARTO Light Positron TileLayer */}
+        {/* Production CARTO Light Positron TileLayer with keepBuffer=12 and updateWhenIdle=false */}
         <TileLayer
           url={`https://basemaps.cartocdn.com/rastertiles/light_all/{z}/{x}/{y}.png?key=${CARTO_KEY}`}
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
           maxZoom={19}
           minZoom={3}
           tileSize={256}
-          keepBuffer={8}
+          keepBuffer={12}
           updateWhenIdle={false}
           updateWhenZooming={false}
         />
 
-        {/* Gray-Screen & Resize Invalidation Handler */}
+        {/* Map Invalidation Handler */}
         <MapResizeHandler />
 
-        {/* Auto-Pan to User Coordinates on update */}
-        <FlyToUser coords={userLocation} />
+        {/* Smooth FlyTo Controller */}
+        <FlyToController center={userLocation} triggerId={flyToTrigger} />
 
         {/* Focus selected job */}
         <JobFocusController selectedJob={selectedJob} />
 
-        {/* Real-time Map Movement & Click Handler (Uber/Google Maps style) */}
+        {/* Real-time Map Movement Handler */}
         <MapEventsHandler onLocationChange={onMapCenterChange} />
 
-        {/* Radar Radius Circle Boundary */}
+        {/* Radar Search Radius Circle Boundary */}
         <Circle
-          center={[userLocation.lat, userLocation.lon]}
+          center={userCoords}
           radius={radiusMeters}
           pathOptions={{
             color: '#10b981',
@@ -173,37 +218,31 @@ export default function MapView({
           }}
         />
 
-        {/* Google Maps Precision Boundary Circle */}
+        {/* Precision Accuracy Boundary Circle */}
         <Circle
-          center={[userLocation.lat, userLocation.lon]}
-          radius={accuracy || 200}
+          center={userCoords}
+          radius={accuracy || 150}
           pathOptions={{
             color: '#007AFF',
             fillColor: '#007AFF',
-            fillOpacity: 0.15,
+            fillOpacity: 0.12,
             weight: 1,
             stroke: true
           }}
         />
 
-        {/* Live User GPS Marker (Draggable for pinpoint manual precision) */}
+        {/* Draggable Blue User Location Marker (Exact Manual Calibration) */}
         <Marker
-          position={[userLocation.lat, userLocation.lon]}
-          icon={userGpsIcon}
+          position={userCoords}
           draggable={true}
           eventHandlers={{
-            dragend: (e) => {
-              const marker = e.target;
-              const pos = marker.getLatLng();
-              if (onMapCenterChange) {
-                onMapCenterChange(pos.lat, pos.lng);
-              }
-            }
+            dragend: handleMarkerDragEnd
           }}
+          icon={userLocationIcon}
         />
 
-        {/* Job Marker Pills */}
-        {jobs.map((job) => {
+        {/* Job Marker Badges with Spiral Anti-Overlap Protection */}
+        {jitteredJobs.map((job) => {
           const isSelected = selectedJob && selectedJob.id === job.id;
           const markerIcon = createJobMarkerIcon(job, isSelected);
 

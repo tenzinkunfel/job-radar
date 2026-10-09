@@ -49,12 +49,14 @@ export default function App() {
 
   const moveDebounceTimer = useRef(null);
 
+  const [flyToTrigger, setFlyToTrigger] = useState(0);
+
   const showToast = (msg) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3500);
   };
 
-  // Real-Time Job Fetching pipeline (triggered immediately on real location ready & map movement)
+  // Real-Time Job Fetching pipeline (triggered immediately on real location ready, map movement, or manual calibration)
   const loadNearbyJobs = useCallback(async (lat, lon, radius, currentFilters, query) => {
     setIsScanning(true);
     const startTime = performance.now();
@@ -110,7 +112,7 @@ export default function App() {
       const latency = Math.max(4, Math.round(performance.now() - startTime));
       setJobs(processedJobs);
       setQueryLatency(latency);
-      setQuerySource('Adzuna / Live PostGIS');
+      setQuerySource('Live PostGIS / Feed');
     } catch (err) {
       console.error('Failed to load real-time nearby jobs:', err);
     } finally {
@@ -118,10 +120,13 @@ export default function App() {
     }
   }, []);
 
-  // Update center coordinate & reverse geocode
-  const updateCenter = useCallback(async (lat, lon, name = null, accuracy = null) => {
+  // Update center coordinate, recalculate distances & commute times, and reverse geocode
+  const updateCenter = useCallback(async (lat, lon, name = null, accuracy = null, shouldFly = false) => {
     setCurrentCenter({ lat, lon });
     if (accuracy) setGpsAccuracy(accuracy);
+    if (shouldFly) setFlyToTrigger(prev => prev + 1);
+
+    // Recalculate all distances and commute times for this calibrated position
     loadNearbyJobs(lat, lon, selectedRadius, filters, searchQuery);
 
     if (name) {
@@ -132,14 +137,27 @@ export default function App() {
     }
   }, [selectedRadius, filters, searchQuery, loadNearbyJobs]);
 
+  // Handle manual calibration via draggable user pin
+  const handleUserPinDragEnd = useCallback((lat, lon) => {
+    updateCenter(lat, lon, null, null, false);
+    showToast(`📍 Location calibrated: [${lat.toFixed(4)}, ${lon.toFixed(4)}]`);
+  }, [updateCenter]);
+
+  // Handle locality picker selection (instant jump with map.flyTo)
+  const handleLocalitySelect = useCallback((hub) => {
+    updateCenter(hub.lat, hub.lon, hub.name, 100, true);
+    showToast(`🚀 Flying to ${hub.name}...`);
+  }, [updateCenter]);
+
   // Handle location ready from useLiveLocation
   const handleLocationReady = useCallback((loc) => {
     console.log("📍 Location Ready Handler invoked:", loc);
     setCurrentCenter({ lat: loc.lat, lon: loc.lon });
     setGpsAccuracy(loc.accuracy);
     setLocationSource(loc.source);
+    setFlyToTrigger(prev => prev + 1);
 
-    // Immediately fetch jobs at the user's real location
+    // Immediately fetch jobs & calculate commute matrix
     loadNearbyJobs(loc.lat, loc.lon, selectedRadius, filters, searchQuery);
 
     // Reverse geocode locality
@@ -157,14 +175,14 @@ export default function App() {
   // Hook prompts for browser location permission on mount
   useLiveLocation(handleLocationReady);
 
-  // Debounced handler for Map movement (800ms debounce to avoid API spam while dragging)
+  // Debounced handler for Map panning movement
   const handleMapLocationChange = useCallback((lat, lon) => {
     if (moveDebounceTimer.current) {
       clearTimeout(moveDebounceTimer.current);
     }
 
     moveDebounceTimer.current = setTimeout(() => {
-      updateCenter(lat, lon);
+      updateCenter(lat, lon, null, null, false);
     }, 800);
   }, [updateCenter]);
 
@@ -233,7 +251,7 @@ export default function App() {
   return (
     <div className="relative w-full h-full min-h-screen overflow-hidden bg-slate-950 font-sans text-slate-100 select-none">
       
-      {/* 1. Fullscreen Interactive Map Canvas (Live MapEvents on moveend) */}
+      {/* 1. Fullscreen Interactive Map Canvas (Live MapEvents on moveend + Draggable Calibration Pin) */}
       <MapView
         userLocation={currentCenter}
         accuracy={gpsAccuracy}
@@ -245,6 +263,8 @@ export default function App() {
         }}
         radiusMeters={selectedRadius}
         onMapCenterChange={handleMapLocationChange}
+        onUserPinDragEnd={handleUserPinDragEnd}
+        flyToTrigger={flyToTrigger}
       />
 
       {/* 2. Radar Scan Sweep Animation */}
@@ -302,11 +322,11 @@ export default function App() {
           />
         </div>
 
-        {/* Floating Search Pill with Address Autocomplete */}
+        {/* Floating Search Pill with Address Autocomplete & Quick Tech Hubs */}
         <SearchBar
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
-          onLocationSelect={(hub) => updateCenter(hub.lat, hub.lon, hub.name)}
+          onLocationSelect={handleLocalitySelect}
           onLocateUser={handleLocateMe}
           isLocating={isLocating}
           currentLocationName={currentLocationName}

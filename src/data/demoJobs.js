@@ -6,6 +6,15 @@
 
 import liveJobsData from './live_jobs.json';
 
+export const POPULAR_LOCALITIES = [
+  { name: 'HSR Layout', lat: 12.9121, lon: 77.6446, shortName: 'HSR' },
+  { name: 'Koramangala', lat: 12.9352, lon: 77.6245, shortName: 'Koramangala' },
+  { name: 'Indiranagar', lat: 12.9784, lon: 77.6408, shortName: 'Indiranagar' },
+  { name: 'Manyata Tech Park', lat: 13.0475, lon: 77.6219, shortName: 'Manyata' },
+  { name: 'Electronic City', lat: 12.8452, lon: 77.6602, shortName: 'E-City' },
+  { name: 'Whitefield', lat: 12.9698, lon: 77.7500, shortName: 'Whitefield' }
+];
+
 export const INITIAL_HUBS = [
   { name: 'Bengaluru (Koramangala/HSR)', lat: 12.9352, lon: 77.6245, zoom: 14, country: 'India' },
   { name: 'San Francisco (SoMa/Mission)', lat: 37.7749, lon: -122.4194, zoom: 14, country: 'USA' },

@@ -61,11 +61,18 @@ html, body, #root {
   z-index: 1000 !important;
 }
 
-/* Google Maps Style User Location Beacon */
+/* Google Maps Style User Location Beacon (Draggable) */
 .user-gps-pulse {
   position: relative;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
+  cursor: grab !important;
+  cursor: -webkit-grab !important;
+}
+
+.user-gps-pulse:active {
+  cursor: grabbing !important;
+  cursor: -webkit-grabbing !important;
 }
 
 .user-gps-pulse::before {
@@ -73,11 +80,12 @@ html, body, #root {
   position: absolute;
   top: -14px;
   left: -14px;
-  width: 50px;
-  height: 50px;
+  width: 52px;
+  height: 52px;
   border-radius: 50%;
-  background: rgba(59, 130, 246, 0.38);
+  background: rgba(59, 130, 246, 0.4);
   animation: pulsePing 2.2s cubic-bezier(0.2, 0.8, 0.4, 1) infinite;
+  pointer-events: none;
 }
 
 .user-gps-pulse::after {
@@ -85,21 +93,21 @@ html, body, #root {
   position: absolute;
   top: 0;
   left: 0;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   background: #2563eb;
   border: 3.5px solid #ffffff;
-  box-shadow: 0 0 16px rgba(37, 99, 235, 0.9), 0 2px 8px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 0 18px rgba(37, 99, 235, 0.95), 0 2px 8px rgba(0, 0, 0, 0.4);
 }
 
 @keyframes pulsePing {
   0% {
-    transform: scale(0.4);
+    transform: scale(0.35);
     opacity: 0.95;
   }
   80%, 100% {
-    transform: scale(2.4);
+    transform: scale(2.5);
     opacity: 0;
   }
 }
