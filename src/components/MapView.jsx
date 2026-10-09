@@ -1,7 +1,21 @@
 import React, { useEffect, useMemo } from 'react';
 import { MapContainer, TileLayer, Marker, Circle, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
-import { ShieldAlert, ShieldCheck, ShieldX } from 'lucide-react';
+
+const CARTO_KEY = import.meta.env.VITE_CARTO_API_KEY || 'cb1_4f9y_1_217288460ae1d0b341b9d30b';
+
+// Map Resize Handler to prevent glitch & gray-screen unloaded tiles
+function MapResizeHandler() {
+  const map = useMap();
+  useEffect(() => {
+    // Invalidate map size after DOM mount and transitions to prevent unloaded gray tiles
+    const timer = setTimeout(() => {
+      map.invalidateSize();
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [map]);
+  return null;
+}
 
 // Controller to programmatically pan/fly map when user coordinates change
 function MapController({ center, zoom, selectedJob }) {
@@ -85,71 +99,6 @@ const userGpsIcon = L.divIcon({
   iconAnchor: [10, 10]
 });
 
-// Vector tile layer renderer for OpenFreeMap (Zero watermarks, Zero API keys)
-function VectorTileLayer({ styleUrl, attribution }) {
-  const map = useMap();
-
-  useEffect(() => {
-    if (!map) return;
-    
-    let glLayer = null;
-    try {
-      if (L.maplibreGL) {
-        glLayer = L.maplibreGL({
-          style: styleUrl,
-          attribution: attribution || '&copy; <a href="https://openfreemap.org">OpenFreeMap</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-        });
-        glLayer.addTo(map);
-      }
-    } catch (e) {
-      console.warn('MapLibre GL layer initialization error, falling back:', e);
-    }
-
-    return () => {
-      if (glLayer && map) {
-        try {
-          map.removeLayer(glLayer);
-        } catch (e) {}
-      }
-    };
-  }, [map, styleUrl, attribution]);
-
-  return null;
-}
-
-const TILE_STYLES = {
-  'ofm-positron': {
-    name: 'OpenFreeMap Positron',
-    type: 'vector',
-    url: 'https://tiles.openfreemap.org/styles/positron',
-    attribution: '&copy; <a href="https://openfreemap.org">OpenFreeMap</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-  },
-  'ofm-liberty': {
-    name: 'OpenFreeMap Liberty',
-    type: 'vector',
-    url: 'https://tiles.openfreemap.org/styles/liberty',
-    attribution: '&copy; <a href="https://openfreemap.org">OpenFreeMap</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-  },
-  'voyager': {
-    name: 'CartoDB Voyager',
-    type: 'raster',
-    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
-    attribution: '&copy; OpenStreetMap contributors &copy; CARTO'
-  },
-  'osm': {
-    name: 'OpenStreetMap Standard',
-    type: 'raster',
-    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-    attribution: '&copy; OpenStreetMap contributors'
-  },
-  'dark': {
-    name: 'Dark Matter',
-    type: 'raster',
-    url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
-    attribution: '&copy; OpenStreetMap contributors &copy; CARTO'
-  }
-};
-
 export default function MapView({
   userLocation,
   jobs = [],
@@ -158,35 +107,35 @@ export default function MapView({
   radiusMeters = 25000,
   onMapCenterChange
 }) {
-  const [activeTileStyle, setActiveTileStyle] = React.useState('ofm-positron');
   const defaultPosition = useMemo(() => [userLocation.lat, userLocation.lon], [userLocation.lat, userLocation.lon]);
-  const currentStyle = TILE_STYLES[activeTileStyle] || TILE_STYLES['ofm-positron'];
 
   return (
-    <div className="absolute inset-0 w-full h-full z-0">
+    <div className="absolute inset-0 w-full h-full min-h-screen overflow-hidden z-0">
       <MapContainer
         center={defaultPosition}
         zoom={14}
         scrollWheelZoom={true}
         zoomControl={false}
-        className="w-full h-full"
+        preferCanvas={true}
+        zoomAnimation={true}
+        markerZoomAnimation={true}
+        wheelDebounceTime={80}
+        className="w-full h-full min-h-screen overflow-hidden"
       >
-        {/* OpenFreeMap Vector Layer or Fallback Raster Layer */}
-        {currentStyle.type === 'vector' ? (
-          <VectorTileLayer
-            key={activeTileStyle}
-            styleUrl={currentStyle.url}
-            attribution={currentStyle.attribution}
-          />
-        ) : (
-          <TileLayer
-            key={activeTileStyle}
-            url={currentStyle.url}
-            subdomains="abcd"
-            maxZoom={19}
-            attribution={currentStyle.attribution}
-          />
-        )}
+        {/* Production CARTO Light Positron TileLayer */}
+        <TileLayer
+          url={`https://basemaps.cartocdn.com/rastertiles/light_all/{z}/{x}/{y}.png?key=${CARTO_KEY}`}
+          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
+          maxZoom={19}
+          minZoom={3}
+          tileSize={256}
+          keepBuffer={8}
+          updateWhenIdle={false}
+          updateWhenZooming={false}
+        />
+
+        {/* Gray-Screen & Resize Invalidation Handler */}
+        <MapResizeHandler />
 
         {/* Map Programmatic Controller */}
         <MapController center={userLocation} zoom={14} selectedJob={selectedJob} />
@@ -213,37 +162,18 @@ export default function MapView({
           const isSelected = selectedJob && selectedJob.id === job.id;
           const markerIcon = createJobMarkerIcon(job, isSelected);
 
-            return (
-              <Marker
-                key={job.id}
-                position={[job.latitude, job.longitude]}
-                icon={markerIcon}
-                eventHandlers={{
-                  click: () => onSelectJob(job)
-                }}
-              />
-            );
-          })}
-        </MapContainer>
-
-      {/* Map Style Selector Pill (Top Right) */}
-      <div className="absolute top-20 right-4 z-20 pointer-events-auto flex flex-col items-end">
-        <div className="flex items-center gap-1 p-1 rounded-2xl glass-panel shadow-glass text-xs">
-          {Object.entries(TILE_STYLES).map(([key, style]) => (
-            <button
-              key={key}
-              onClick={() => setActiveTileStyle(key)}
-              className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold transition-all ${
-                activeTileStyle === key
-                  ? 'bg-emerald-500 text-slate-950 shadow-md scale-105'
-                  : 'text-slate-300 hover:text-white hover:bg-white/10'
-              }`}
-            >
-              {style.name.split(' ')[0]}
-            </button>
-          ))}
-        </div>
-      </div>
+          return (
+            <Marker
+              key={job.id}
+              position={[job.latitude, job.longitude]}
+              icon={markerIcon}
+              eventHandlers={{
+                click: () => onSelectJob(job)
+              }}
+            />
+          );
+        })}
+      </MapContainer>
     </div>
   );
 }
