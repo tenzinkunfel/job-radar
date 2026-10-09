@@ -1,0 +1,154 @@
+import React, { useEffect, useMemo } from 'react';
+import { MapContainer, TileLayer, Marker, Circle, useMap, useMapEvents } from 'react-leaflet';
+import L from 'leaflet';
+import { ShieldAlert, ShieldCheck, ShieldX } from 'lucide-react';
+
+// Controller to programmatically pan/fly map when user coordinates change
+function MapController({ center, zoom, selectedJob }) {
+  const map = useMap();
+
+  useEffect(() => {
+    if (selectedJob) {
+      map.flyTo([selectedJob.latitude, selectedJob.longitude], Math.max(map.getZoom(), 15), {
+        duration: 1.2,
+        easeLinearity: 0.25
+      });
+    } else if (center) {
+      map.flyTo([center.lat, center.lon], zoom || 14, {
+        duration: 1.2,
+        easeLinearity: 0.25
+      });
+    }
+  }, [center, zoom, selectedJob, map]);
+
+  return null;
+}
+
+// Controller to handle user clicks directly on the map to set a new radar center point
+function MapClickHandler({ onMapClick }) {
+  useMapEvents({
+    click: (e) => {
+      if (onMapClick) {
+        onMapClick(e.latlng.lat, e.latlng.lng);
+      }
+    }
+  });
+  return null;
+}
+
+/**
+ * Creates custom HTML divIcon for job markers
+ */
+function createJobMarkerIcon(job, isSelected) {
+  const isScam = (job.scam_risk_score || 0) >= 50;
+  const isCaution = (job.scam_risk_score || 0) >= 20 && (job.scam_risk_score || 0) < 50;
+
+  // Extract short salary label for the pin
+  let salaryLabel = job.salary_range || 'Apply';
+  if (salaryLabel.includes('-')) {
+    salaryLabel = salaryLabel.split('-')[0].trim();
+  }
+
+  const badgeColor = isScam
+    ? 'bg-rose-600 text-white border-rose-400 ring-rose-500/50'
+    : isCaution
+    ? 'bg-amber-500 text-slate-950 border-amber-300 ring-amber-500/50'
+    : 'bg-slate-900 text-emerald-400 border-emerald-500/60 ring-emerald-500/30';
+
+  const glowClass = isSelected
+    ? 'ring-4 ring-emerald-400 scale-110 shadow-2xl z-50'
+    : 'hover:scale-105 shadow-lg';
+
+  const html = `
+    <div class="marker-pill flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border ${badgeColor} ${glowClass} cursor-pointer select-none transition-all duration-200">
+      <span class="w-2 h-2 rounded-full ${isScam ? 'bg-rose-300 animate-ping' : isCaution ? 'bg-amber-300' : 'bg-emerald-400'}"></span>
+      <span class="max-w-[85px] truncate text-[11px] font-semibold">${job.company}</span>
+      <span class="text-[10px] opacity-85 px-1 py-0.2 rounded bg-white/10">${salaryLabel}</span>
+    </div>
+  `;
+
+  return L.divIcon({
+    className: 'radar-custom-marker',
+    html,
+    iconSize: [120, 32],
+    iconAnchor: [60, 16]
+  });
+}
+
+/**
+ * Custom User GPS Marker Icon
+ */
+const userGpsIcon = L.divIcon({
+  className: 'radar-custom-marker',
+  html: `<div class="user-gps-pulse"></div>`,
+  iconSize: [20, 20],
+  iconAnchor: [10, 10]
+});
+
+export default function MapView({
+  userLocation,
+  jobs = [],
+  selectedJob,
+  onSelectJob,
+  radiusMeters = 25000,
+  onMapCenterChange
+}) {
+  const defaultPosition = useMemo(() => [userLocation.lat, userLocation.lon], [userLocation.lat, userLocation.lon]);
+
+  return (
+    <div className="absolute inset-0 w-full h-full z-0">
+      <MapContainer
+        center={defaultPosition}
+        zoom={14}
+        scrollWheelZoom={true}
+        zoomControl={false}
+        className="w-full h-full"
+      >
+        {/* CartoDB Positron Vector/Raster Tiles (Clean Apple Maps aesthetic) */}
+        <TileLayer
+          url="https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
+          subdomains="abcd"
+          maxZoom={19}
+          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
+        />
+
+        {/* Map Programmatic Controller */}
+        <MapController center={userLocation} zoom={14} selectedJob={selectedJob} />
+        <MapClickHandler onMapClick={onMapCenterChange} />
+
+        {/* Radar Radius Circle Boundary */}
+        <Circle
+          center={[userLocation.lat, userLocation.lon]}
+          radius={radiusMeters}
+          pathOptions={{
+            color: '#10b981',
+            fillColor: '#10b981',
+            fillOpacity: 0.05,
+            weight: 1.5,
+            dashArray: '6, 6'
+          }}
+        />
+
+        {/* User GPS Center Blip */}
+        <Marker position={[userLocation.lat, userLocation.lon]} icon={userGpsIcon} />
+
+        {/* Job Marker Pills */}
+        {jobs.map((job) => {
+          const isSelected = selectedJob && selectedJob.id === job.id;
+          const markerIcon = createJobMarkerIcon(job, isSelected);
+
+          return (
+            <Marker
+              key={job.id}
+              position={[job.latitude, job.longitude]}
+              icon={markerIcon}
+              eventHandlers={{
+                click: () => onSelectJob(job)
+              }}
+            />
+          );
+        })}
+      </MapContainer>
+    </div>
+  );
+}

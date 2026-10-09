@@ -1,0 +1,31 @@
+name: Automated Job Ingestion & Scam Scanner
+
+on:
+  schedule:
+    # Run every Monday morning at 06:00 UTC (11:30 AM IST / 02:00 AM EST)
+    - cron: '0 6 * * 1'
+  workflow_dispatch: # Allows manual trigger from GitHub Actions tab
+
+jobs:
+  ingest-and-verify:
+    name: Fetch, Geocode & Verify Jobs
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run JobRadar Ingestion & Anti-Scam Rule Engine
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: node scripts/ingest_jobs.js
