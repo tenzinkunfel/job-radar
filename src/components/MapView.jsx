@@ -162,17 +162,18 @@ export default function MapView({
           const isSelected = selectedJob && selectedJob.id === job.id;
           const markerIcon = createJobMarkerIcon(job, isSelected);
 
-          return (
-            <Marker
-              key={job.id}
-              position={[job.latitude, job.longitude]}
-              icon={markerIcon}
-              eventHandlers={{
-                click: () => onSelectJob(job)
-              }}
-            />
-          );
-      </MapContainer>
+            return (
+              <Marker
+                key={job.id}
+                position={[job.latitude, job.longitude]}
+                icon={markerIcon}
+                eventHandlers={{
+                  click: () => onSelectJob(job)
+                }}
+              />
+            );
+          })}
+        </MapContainer>
 
       {/* Map Style Selector Pill (Top Right) */}
       <div className="absolute top-20 right-4 z-20 pointer-events-auto flex flex-col items-end">
