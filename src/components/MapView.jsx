@@ -101,6 +101,7 @@ const userGpsIcon = L.divIcon({
 
 export default function MapView({
   userLocation,
+  accuracy,
   jobs = [],
   selectedJob,
   onSelectJob,
@@ -138,7 +139,7 @@ export default function MapView({
         <MapResizeHandler />
 
         {/* Map Programmatic Controller */}
-        <MapController center={userLocation} zoom={14} selectedJob={selectedJob} />
+        <MapController center={userLocation} zoom={15} selectedJob={selectedJob} />
         <MapClickHandler onMapClick={onMapCenterChange} />
 
         {/* Radar Radius Circle Boundary */}
@@ -148,11 +149,26 @@ export default function MapView({
           pathOptions={{
             color: '#10b981',
             fillColor: '#10b981',
-            fillOpacity: 0.05,
+            fillOpacity: 0.04,
             weight: 1.5,
             dashArray: '6, 6'
           }}
         />
+
+        {/* Real-time GPS Accuracy Circle */}
+        {accuracy && accuracy > 0 && (
+          <Circle
+            center={[userLocation.lat, userLocation.lon]}
+            radius={Math.min(accuracy, 200)}
+            pathOptions={{
+              color: '#38bdf8',
+              fillColor: '#38bdf8',
+              fillOpacity: 0.12,
+              weight: 1,
+              stroke: true
+            }}
+          />
+        )}
 
         {/* User GPS Center Blip */}
         <Marker position={[userLocation.lat, userLocation.lon]} icon={userGpsIcon} />

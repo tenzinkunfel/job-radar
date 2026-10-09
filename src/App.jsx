@@ -8,10 +8,11 @@ import JobDetailModal from './components/JobDetailModal';
 import ReportScamModal from './components/ReportScamModal';
 import RadarScanEffect from './components/RadarScanEffect';
 import StatsPill from './components/StatsPill';
+import GpsLocateButton from './components/GpsLocateButton';
 import { getJobsNearby } from './services/jobService';
-import { reverseGeocode } from './services/geocodingService';
+import { reverseGeocode, getAccurateLocation } from './services/geocodingService';
 import { INITIAL_HUBS } from './data/demoJobs';
-import { Compass, RefreshCw } from 'lucide-react';
+import { Compass, Sparkles, CheckCircle2 } from 'lucide-react';
 
 export default function App() {
   // Default coordinates: Bengaluru Koramangala tech hub (or SF / user GPS)
@@ -19,12 +20,14 @@ export default function App() {
     lat: 12.9352,
     lon: 77.6245
   });
+  const [gpsAccuracy, setGpsAccuracy] = useState(null);
   const [currentLocationName, setCurrentLocationName] = useState('Bengaluru, India');
   const [selectedRadius, setSelectedRadius] = useState(25000); // 25km default
   const [searchQuery, setSearchQuery] = useState('');
   const [showFilters, setShowFilters] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
+  const [toastMessage, setToastMessage] = useState(null);
 
   // Filters state
   const [filters, setFilters] = useState({
@@ -41,6 +44,11 @@ export default function App() {
   const [reportingJob, setReportingJob] = useState(null);
   const [queryLatency, setQueryLatency] = useState(4);
   const [querySource, setQuerySource] = useState('Spatial Engine');
+
+  const showToast = (msg) => {
+    setToastMessage(msg);
+    setTimeout(() => setToastMessage(null), 4000);
+  };
 
   // Load jobs based on coordinates, radius, and filters
   const loadNearbyJobs = useCallback(async (lat, lon, radius, currentFilters, query) => {
@@ -62,8 +70,9 @@ export default function App() {
   }, []);
 
   // Center change handler
-  const updateCenter = useCallback(async (lat, lon, name = null) => {
+  const updateCenter = useCallback(async (lat, lon, name = null, accuracy = null) => {
     setCurrentCenter({ lat, lon });
+    if (accuracy) setGpsAccuracy(accuracy);
     loadNearbyJobs(lat, lon, selectedRadius, filters, searchQuery);
 
     if (name) {
@@ -74,56 +83,35 @@ export default function App() {
     }
   }, [selectedRadius, filters, searchQuery, loadNearbyJobs]);
 
-  // Initial load & Geolocation trigger
-  useEffect(() => {
-    // Check if navigator.geolocation is available
-    if ('geolocation' in navigator) {
-      setIsLocating(true);
-      navigator.geolocation.getCurrentPosition(
-        (position) => {
-          const { latitude, longitude } = position.coords;
-          setIsLocating(false);
-          updateCenter(latitude, longitude);
-        },
-        (error) => {
-          console.warn('Geolocation access denied or unavailable, using premier tech hub fallback:', error.message);
-          setIsLocating(false);
-          // Default to Bengaluru
-          loadNearbyJobs(currentCenter.lat, currentCenter.lon, selectedRadius, filters, searchQuery);
-        },
-        { enableHighAccuracy: true, timeout: 5000 }
-      );
-    } else {
-      loadNearbyJobs(currentCenter.lat, currentCenter.lon, selectedRadius, filters, searchQuery);
+  // High Accuracy GPS Geolocation Trigger
+  const handleLocateMe = useCallback(async () => {
+    setIsLocating(true);
+    try {
+      const loc = await getAccurateLocation();
+      setIsLocating(false);
+      await updateCenter(loc.lat, loc.lon, loc.city ? `${loc.city}, ${loc.country || ''}` : null, loc.accuracy);
+      
+      if (loc.source === 'gps') {
+        showToast(`📍 Found accurate GPS location (±${loc.accuracy}m accuracy)`);
+      } else if (loc.source === 'ip') {
+        showToast(`📍 Centered on your area (${loc.city || 'Detected Location'})`);
+      }
+    } catch (err) {
+      setIsLocating(false);
+      console.error('Locate me error:', err);
     }
+  }, [updateCenter]);
+
+  // Initial load: start with default jobs immediately, then request high accuracy location
+  useEffect(() => {
+    loadNearbyJobs(currentCenter.lat, currentCenter.lon, selectedRadius, filters, searchQuery);
+    handleLocateMe();
   }, []);
 
   // Re-fetch when radius, filters, or search query changes
   useEffect(() => {
     loadNearbyJobs(currentCenter.lat, currentCenter.lon, selectedRadius, filters, searchQuery);
   }, [selectedRadius, filters, searchQuery, currentCenter.lat, currentCenter.lon, loadNearbyJobs]);
-
-  // Trigger GPS Locate Me manually
-  const handleLocateMe = () => {
-    if (!('geolocation' in navigator)) {
-      alert('Geolocation is not supported by your browser.');
-      return;
-    }
-
-    setIsLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const { latitude, longitude } = position.coords;
-        setIsLocating(false);
-        updateCenter(latitude, longitude);
-      },
-      (error) => {
-        setIsLocating(false);
-        alert('Could not retrieve your precise location. Please allow location permissions in your browser.');
-      },
-      { enableHighAccuracy: true, timeout: 8000 }
-    );
-  };
 
   // Filter change helper
   const handleFilterChange = (key, value) => {
@@ -141,15 +129,15 @@ export default function App() {
   };
 
   const hasActiveFilters = filters.experience !== 'all' || filters.jobType !== 'all' || filters.verifiedOnly || filters.sortBy !== 'distance' || Boolean(searchQuery);
-
   const verifiedCount = jobs.filter(j => j.is_verified && (j.scam_risk_score || 0) < 30).length;
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-slate-950 font-sans text-slate-100 select-none">
+    <div className="relative w-full h-full min-h-screen overflow-hidden bg-slate-950 font-sans text-slate-100 select-none">
       
       {/* 1. Fullscreen Interactive Map Canvas */}
       <MapView
         userLocation={currentCenter}
+        accuracy={gpsAccuracy}
         jobs={jobs}
         selectedJob={selectedJob}
         onSelectJob={(job) => {
@@ -163,7 +151,24 @@ export default function App() {
       {/* 2. Radar Scan Sweep Animation */}
       <RadarScanEffect isScanning={isScanning} />
 
-      {/* 3. Top Floating Navigation & Search Bar (Uber / Apple Maps Style) */}
+      {/* 3. Floating GPS Locate Target Button (Matching image) */}
+      <GpsLocateButton
+        onLocate={handleLocateMe}
+        isLocating={isLocating}
+        accuracy={gpsAccuracy}
+      />
+
+      {/* 4. Top Toast Notification */}
+      {toastMessage && (
+        <div className="absolute top-24 inset-x-0 mx-auto w-max max-w-sm z-40 animate-in fade-in slide-in-from-top-4 duration-300 pointer-events-auto">
+          <div className="flex items-center gap-2 px-4 py-2 rounded-2xl glass-panel shadow-glass-dark border border-emerald-500/40 text-xs font-semibold text-emerald-300">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>{toastMessage}</span>
+          </div>
+        </div>
+      )}
+
+      {/* 5. Top Floating Navigation & Search Bar (Uber / Apple Maps Style) */}
       <div className="absolute top-0 inset-x-0 p-3 sm:p-4 z-30 flex flex-col items-center gap-2 pointer-events-none">
         
         {/* Brand Header & Status Pill */}
@@ -218,7 +223,7 @@ export default function App() {
         </div>
       </div>
 
-      {/* 4. Draggable Apple Maps Style Bottom Drawer */}
+      {/* 6. Draggable Apple Maps Style Bottom Drawer */}
       <JobBottomSheet
         jobs={jobs}
         selectedJob={selectedJob}
@@ -233,7 +238,7 @@ export default function App() {
         onReportScam={(job) => setReportingJob(job)}
       />
 
-      {/* 5. Job Detail Modal */}
+      {/* 7. Job Detail Modal */}
       {detailedJob && (
         <JobDetailModal
           job={detailedJob}
@@ -245,7 +250,7 @@ export default function App() {
         />
       )}
 
-      {/* 6. Report Scam Modal */}
+      {/* 8. Report Scam Modal */}
       {reportingJob && (
         <ReportScamModal
           job={reportingJob}

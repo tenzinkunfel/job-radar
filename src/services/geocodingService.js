@@ -65,8 +65,10 @@ export async function reverseGeocode(lat, lon) {
     if (res.ok) {
       const data = await res.json();
       if (data && data.address) {
-        const city = data.address.city || data.address.town || data.address.suburb || data.address.state_district || data.address.county || 'Current Location';
+        const road = data.address.road || data.address.neighbourhood || data.address.suburb || '';
+        const city = data.address.city || data.address.town || data.address.state_district || data.address.county || 'Current Area';
         const country = data.address.country || '';
+        if (road) return `${road}, ${city}`;
         return `${city}${country ? ', ' + country : ''}`;
       }
     }
@@ -75,4 +77,70 @@ export async function reverseGeocode(lat, lon) {
   }
 
   return `${lat.toFixed(3)}°, ${lon.toFixed(3)}°`;
+}
+
+/**
+ * Get highly accurate real-time GPS location with IP-fallback
+ */
+export async function getAccurateLocation() {
+  return new Promise((resolve) => {
+    if ('geolocation' in navigator) {
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          resolve({
+            lat: position.coords.latitude,
+            lon: position.coords.longitude,
+            accuracy: Math.round(position.coords.accuracy || 15),
+            source: 'gps'
+          });
+        },
+        async (error) => {
+          console.warn('Browser GPS permission error or unavailable, trying accurate IP fallback:', error.message);
+          // IP Geolocation fallback
+          try {
+            const res = await fetch('https://ipapi.co/json/');
+            if (res.ok) {
+              const data = await res.json();
+              if (data.latitude && data.longitude) {
+                resolve({
+                  lat: parseFloat(data.latitude),
+                  lon: parseFloat(data.longitude),
+                  accuracy: 1000,
+                  city: data.city,
+                  region: data.region,
+                  country: data.country_name,
+                  source: 'ip'
+                });
+                return;
+              }
+            }
+          } catch (e) {
+            console.warn('IP fallback error:', e);
+          }
+
+          // Fallback to premier hub if all else fails
+          resolve({
+            lat: 12.9352,
+            lon: 77.6245,
+            accuracy: 50,
+            city: 'Bengaluru',
+            source: 'default'
+          });
+        },
+        {
+          enableHighAccuracy: true,
+          timeout: 10000,
+          maximumAge: 0
+        }
+      );
+    } else {
+      resolve({
+        lat: 12.9352,
+        lon: 77.6245,
+        accuracy: 50,
+        city: 'Bengaluru',
+        source: 'default'
+      });
+    }
+  });
 }
