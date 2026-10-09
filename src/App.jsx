@@ -9,23 +9,29 @@ import ReportScamModal from './components/ReportScamModal';
 import RadarScanEffect from './components/RadarScanEffect';
 import StatsPill from './components/StatsPill';
 import GpsLocateButton from './components/GpsLocateButton';
+import { useUserLocation } from './hooks/useUserLocation';
 import { getJobsNearby } from './services/jobService';
-import { reverseGeocode, getAccurateLocation } from './services/geocodingService';
+import { reverseGeocode } from './services/geocodingService';
 import { INITIAL_HUBS } from './data/demoJobs';
-import { Compass, Sparkles, CheckCircle2 } from 'lucide-react';
+import { Compass, CheckCircle2 } from 'lucide-react';
 
 export default function App() {
-  // Default coordinates: Bengaluru Koramangala tech hub (or SF / user GPS)
-  const [currentCenter, setCurrentCenter] = useState({
-    lat: 12.9352,
-    lon: 77.6245
-  });
-  const [gpsAccuracy, setGpsAccuracy] = useState(null);
-  const [currentLocationName, setCurrentLocationName] = useState('Bengaluru, India');
+  // Use the Google Maps dual-strategy location hook (GPS -> IP fallback)
+  const { 
+    coords: detectedCoords, 
+    accuracy: detectedAccuracy, 
+    loading: isLocating, 
+    source: locationSource, 
+    locateUser, 
+    setCoords: setHookCoords 
+  } = useUserLocation();
+
+  const [currentCenter, setCurrentCenter] = useState(detectedCoords);
+  const [gpsAccuracy, setGpsAccuracy] = useState(detectedAccuracy);
+  const [currentLocationName, setCurrentLocationName] = useState('Detecting Location...');
   const [selectedRadius, setSelectedRadius] = useState(25000); // 25km default
   const [searchQuery, setSearchQuery] = useState('');
   const [showFilters, setShowFilters] = useState(false);
-  const [isLocating, setIsLocating] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
   const [toastMessage, setToastMessage] = useState(null);
 
@@ -72,6 +78,7 @@ export default function App() {
   // Center change handler
   const updateCenter = useCallback(async (lat, lon, name = null, accuracy = null) => {
     setCurrentCenter({ lat, lon });
+    setHookCoords({ lat, lon });
     if (accuracy) setGpsAccuracy(accuracy);
     loadNearbyJobs(lat, lon, selectedRadius, filters, searchQuery);
 
@@ -81,37 +88,37 @@ export default function App() {
       const locName = await reverseGeocode(lat, lon);
       setCurrentLocationName(locName);
     }
-  }, [selectedRadius, filters, searchQuery, loadNearbyJobs]);
+  }, [selectedRadius, filters, searchQuery, loadNearbyJobs, setHookCoords]);
 
-  // High Accuracy GPS Geolocation Trigger
-  const handleLocateMe = useCallback(async () => {
-    setIsLocating(true);
-    try {
-      const loc = await getAccurateLocation();
-      setIsLocating(false);
-      await updateCenter(loc.lat, loc.lon, loc.city ? `${loc.city}, ${loc.country || ''}` : null, loc.accuracy);
-      
-      if (loc.source === 'gps') {
-        showToast(`📍 Found accurate GPS location (±${loc.accuracy}m accuracy)`);
-      } else if (loc.source === 'ip') {
-        showToast(`📍 Centered on your area (${loc.city || 'Detected Location'})`);
-      }
-    } catch (err) {
-      setIsLocating(false);
-      console.error('Locate me error:', err);
-    }
-  }, [updateCenter]);
-
-  // Initial load: start with default jobs immediately, then request high accuracy location
+  // Sync when hook acquires location
   useEffect(() => {
-    loadNearbyJobs(currentCenter.lat, currentCenter.lon, selectedRadius, filters, searchQuery);
-    handleLocateMe();
-  }, []);
+    if (detectedCoords && (detectedCoords.lat !== currentCenter.lat || detectedCoords.lon !== currentCenter.lon)) {
+      updateCenter(detectedCoords.lat, detectedCoords.lon, null, detectedAccuracy);
+      if (locationSource === 'gps') {
+        showToast(`📍 GPS locked with ±${detectedAccuracy}m precision`);
+      } else if (locationSource === 'ip') {
+        showToast(`📍 IP location centered on your area`);
+      }
+    }
+  }, [detectedCoords, detectedAccuracy, locationSource]);
 
   // Re-fetch when radius, filters, or search query changes
   useEffect(() => {
     loadNearbyJobs(currentCenter.lat, currentCenter.lon, selectedRadius, filters, searchQuery);
   }, [selectedRadius, filters, searchQuery, currentCenter.lat, currentCenter.lon, loadNearbyJobs]);
+
+  // Trigger Locate Me using hook
+  const handleLocateMe = async () => {
+    const res = await locateUser(true);
+    if (res && res.coords) {
+      await updateCenter(res.coords.lat, res.coords.lon, null, res.accuracy);
+      if (res.source === 'gps') {
+        showToast(`📍 Found exact GPS location (±${res.accuracy}m accuracy)`);
+      } else if (res.source === 'ip') {
+        showToast(`📍 Centered on your area (IP location)`);
+      }
+    }
+  };
 
   // Filter change helper
   const handleFilterChange = (key, value) => {
@@ -151,18 +158,19 @@ export default function App() {
       {/* 2. Radar Scan Sweep Animation */}
       <RadarScanEffect isScanning={isScanning} />
 
-      {/* 3. Floating GPS Locate Target Button (Matching image) */}
+      {/* 3. Floating Google Maps Style Crosshair Locate Button */}
       <GpsLocateButton
         onLocate={handleLocateMe}
         isLocating={isLocating}
         accuracy={gpsAccuracy}
+        source={locationSource}
       />
 
       {/* 4. Top Toast Notification */}
       {toastMessage && (
         <div className="absolute top-24 inset-x-0 mx-auto w-max max-w-sm z-40 animate-in fade-in slide-in-from-top-4 duration-300 pointer-events-auto">
-          <div className="flex items-center gap-2 px-4 py-2 rounded-2xl glass-panel shadow-glass-dark border border-emerald-500/40 text-xs font-semibold text-emerald-300">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <div className="flex items-center gap-2 px-4 py-2 rounded-2xl glass-panel shadow-glass-dark border border-blue-500/40 text-xs font-semibold text-blue-200">
+            <CheckCircle2 className="w-4 h-4 text-blue-400 shrink-0" />
             <span>{toastMessage}</span>
           </div>
         </div>
@@ -192,7 +200,7 @@ export default function App() {
           />
         </div>
 
-        {/* Floating Search Pill */}
+        {/* Floating Search Pill with Address Autocomplete */}
         <SearchBar
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}

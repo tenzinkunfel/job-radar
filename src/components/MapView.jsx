@@ -24,12 +24,14 @@ function MapController({ center, zoom, selectedJob }) {
   useEffect(() => {
     if (selectedJob) {
       map.flyTo([selectedJob.latitude, selectedJob.longitude], Math.max(map.getZoom(), 15), {
-        duration: 1.2,
+        animate: true,
+        duration: 1.5,
         easeLinearity: 0.25
       });
     } else if (center) {
       map.flyTo([center.lat, center.lon], zoom || 14, {
-        duration: 1.2,
+        animate: true,
+        duration: 1.5,
         easeLinearity: 0.25
       });
     }
@@ -155,20 +157,18 @@ export default function MapView({
           }}
         />
 
-        {/* Real-time GPS Accuracy Circle */}
-        {accuracy && accuracy > 0 && (
-          <Circle
-            center={[userLocation.lat, userLocation.lon]}
-            radius={Math.min(accuracy, 200)}
-            pathOptions={{
-              color: '#38bdf8',
-              fillColor: '#38bdf8',
-              fillOpacity: 0.12,
-              weight: 1,
-              stroke: true
-            }}
-          />
-        )}
+        {/* Google Maps Real-time Accuracy Ring */}
+        <Circle
+          center={[userLocation.lat, userLocation.lon]}
+          radius={accuracy || 100}
+          pathOptions={{
+            color: '#3b82f6',
+            fillColor: '#3b82f6',
+            fillOpacity: 0.15,
+            weight: 1,
+            stroke: true
+          }}
+        />
 
         {/* User GPS Center Blip - Draggable to allow 100% pinpoint manual precision */}
         <Marker
