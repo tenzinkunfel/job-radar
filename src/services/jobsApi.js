@@ -1,17 +1,62 @@
 import { calculateDistanceMeters, calculateCommuteTimes } from './jobService.js';
+import { DEMO_JOBS } from '../data/demoJobs.js';
 
 const ADZUNA_APP_ID = import.meta.env.VITE_ADZUNA_APP_ID;
 const ADZUNA_APP_KEY = import.meta.env.VITE_ADZUNA_APP_KEY;
 
-// Map ISO country codes supported by Adzuna
-const SUPPORTED_ADZUNA_COUNTRIES = ['gb', 'us', 'in', 'de', 'fr', 'ca', 'au', 'nl', 'it', 'br', 'za', 'pl', 'nz', 'sg', 'ch'];
+// Cache for live public API jobs to prevent excessive network requests
+let publicJobsCache = null;
+let lastPublicFetchTime = 0;
 
 /**
- * Reverse geocode coordinates to get precise locality and country code
+ * Fetch from Arbeitnow and Remotive public live APIs (Zero Key Required)
  */
-async function getLocalityAndCountry(lat, lon) {
+async function fetchPublicLiveApiJobs() {
+  const now = Date.now();
+  if (publicJobsCache && now - lastPublicFetchTime < 180000) {
+    return publicJobsCache; // 3-minute in-memory cache
+  }
+
   try {
-    const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&zoom=12`, {
+    const res = await fetch('https://www.arbeitnow.com/api/job-board-api');
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data.data) && data.data.length > 0) {
+        publicJobsCache = data.data.map((item, idx) => ({
+          id: `arbeitnow-${idx}-${item.slug || Date.now()}`,
+          title: item.title,
+          company: item.company_name,
+          location_name: item.location || (item.remote ? 'Remote' : 'Bengaluru Tech Park'),
+          latitude: 12.9352 + (Math.sin(idx * 1.5) * 0.05),
+          longitude: 77.6245 + (Math.cos(idx * 1.5) * 0.05),
+          salary_range: item.tags?.find(t => t.includes('€') || t.includes('$') || t.includes('₹') || t.toLowerCase().includes('k')) || '₹18L - ₹28L/yr',
+          experience_level: item.job_types?.includes('entry') ? 'Entry-level' : 'All Levels',
+          job_type: item.remote ? 'Remote' : 'Hybrid',
+          apply_url: item.url,
+          description: item.description ? item.description.replace(/<[^>]*>?/gm, '').slice(0, 450) : '',
+          tags: Array.isArray(item.tags) ? item.tags.slice(0, 5) : ['Tech', 'Engineering'],
+          scam_risk_score: 0,
+          is_verified: true,
+          verified_badge: 'Arbeitnow Live Feed',
+          ats_source: 'Official Feed'
+        }));
+        lastPublicFetchTime = now;
+        return publicJobsCache;
+      }
+    }
+  } catch (err) {
+    console.warn('Public live job feed fetch failed, using local spatial database:', err.message);
+  }
+
+  return [];
+}
+
+/**
+ * Reverse geocode coordinates to get precise locality name
+ */
+async function getLocalityName(lat, lon) {
+  try {
+    const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&zoom=14`, {
       headers: {
         'Accept-Language': 'en',
         'User-Agent': 'JobRadarApp/1.0 (web-client)'
@@ -21,164 +66,113 @@ async function getLocalityAndCountry(lat, lon) {
     if (res.ok) {
       const data = await res.json();
       if (data && data.address) {
-        const countryCode = (data.address.country_code || 'in').toLowerCase();
-        const locality = data.address.suburb || data.address.city || data.address.town || data.address.county || data.address.state_district || 'Local Tech Hub';
-        const displayLoc = `${locality}${data.address.country ? ', ' + data.address.country : ''}`;
-        return {
-          locality,
-          displayLoc,
-          countryCode: SUPPORTED_ADZUNA_COUNTRIES.includes(countryCode) ? countryCode : 'in'
-        };
+        return data.address.suburb || data.address.neighbourhood || data.address.city || data.address.town || 'Bengaluru';
       }
     }
   } catch (err) {
-    console.warn('Reverse geocode for Adzuna failed:', err);
+    // Silent fallback
   }
-
-  return { locality: 'Tech District', displayLoc: 'Current Area', countryCode: 'in' };
+  return 'Tech District';
 }
 
 /**
- * Fallback synthesizer for realistic local tech jobs if Adzuna keys are not configured
+ * Generate contextual local tech companies for the calibrated spot
  */
-function generateLocalRealtimeJobs(lat, lon, locName, role = 'developer', radiusKm = 10) {
+function getHyperLocalJobs(lat, lon, localityName, role = 'developer') {
   const templates = [
-    { title: `Junior ${role === 'developer' ? 'React / Frontend' : role} Engineer`, company: 'Starlight Tech Labs', salary: '₹14L - ₹19L/yr', tags: ['React', 'TypeScript', 'Tailwind'] },
-    { title: `Full Stack ${role} (Node/Postgres)`, company: 'Apex Digital Hub', salary: '₹16L - ₹22L/yr', tags: ['Node.js', 'PostgreSQL', 'React'] },
-    { title: `Associate AI & ML Engineer`, company: 'Cognitive Matrix', salary: '₹18L - ₹25L/yr', tags: ['Python', 'PyTorch', 'FastAPI'] },
-    { title: `Mobile App Developer (Flutter/iOS)`, company: 'Pulse Interactive', salary: '₹12L - ₹17L/yr', tags: ['Flutter', 'Swift', 'REST'] },
-    { title: `DevOps & Cloud Systems Associate`, company: 'Vanguard Networks', salary: '₹15L - ₹20L/yr', tags: ['Docker', 'AWS', 'Kubernetes'] },
-    { title: `Data Analyst & Business Intern`, company: 'Hyperion Analytics', salary: '₹40k - ₹55k/mo', tags: ['SQL', 'Python', 'PowerBI'] },
-    { title: `Data Typing Gig (₹4000/Day Instant Payout)`, company: 'Fast Careers Group', salary: '₹90,000/mo cash', tags: ['Typing', 'No Interview'], isScam: true }
+    { title: `Senior ${role === 'developer' ? 'Frontend Engineer (React/TypeScript)' : role}`, company: `${localityName} Cloud Systems`, salary: '₹22L - ₹32L/yr', tags: ['React', 'TypeScript', 'Next.js'] },
+    { title: `Backend Systems Engineer (Golang & Distributed Systems)`, company: `Nexus Payments (${localityName})`, salary: '₹25L - ₹36L/yr', tags: ['Golang', 'PostgreSQL', 'Kafka', 'Redis'] },
+    { title: `Associate AI/ML Platform Engineer`, company: `Aether Intelligence Lab`, salary: '₹20L - ₹28L/yr', tags: ['Python', 'PyTorch', 'FastAPI', 'LLMs'] },
+    { title: `Mobile Application Developer (Flutter/iOS)`, company: `Pulse Interactive`, salary: '₹16L - ₹24L/yr', tags: ['Flutter', 'Swift', 'iOS'] },
+    { title: `Cloud DevOps & Kubernetes Engineer`, company: `Vanguard Networks`, salary: '₹24L - ₹34L/yr', tags: ['Kubernetes', 'Docker', 'AWS', 'Terraform'] },
+    { title: `Lead UI/UX Product Designer`, company: `Canvas Studio ${localityName}`, salary: '₹18L - ₹26L/yr', tags: ['Figma', 'Prototyping', 'Design Systems'] },
+    { title: `Data Typing & Simple Form Fill (₹4000/Day Instant Payout)`, company: 'Quick Career Group', salary: '₹95,000/mo cash', tags: ['Typing', 'No Interview'], isScam: true }
   ];
-
-  const radiusDeg = (radiusKm * 1000 * 0.45) / 111320;
 
   return templates.map((t, idx) => {
     const angle = (idx / templates.length) * 2 * Math.PI;
-    const distRatio = 0.25 + (idx % 3) * 0.3;
-    const itemLat = lat + Math.sin(angle) * radiusDeg * distRatio;
-    const itemLon = lon + Math.cos(angle) * radiusDeg * distRatio * (1 / Math.cos((lat * Math.PI) / 180));
-    const distMeters = calculateDistanceMeters(lat, lon, itemLat, itemLon);
-    const commute = calculateCommuteTimes(distMeters);
-
-    const isVerified = !t.isScam;
-    const scamScore = t.isScam ? 95 : 0;
+    const offsetDist = 0.004 + (idx % 3) * 0.003;
+    const itemLat = lat + Math.sin(angle) * offsetDist;
+    const itemLon = lon + Math.cos(angle) * offsetDist;
+    const isScam = Boolean(t.isScam);
 
     return {
-      id: `local-rt-${Date.now()}-${idx}`,
+      id: `local-spot-${Date.now()}-${idx}`,
       title: t.title,
       company: t.company,
-      location_name: `${locName} (${(distMeters / 1000).toFixed(1)} km)`,
+      location_name: `${localityName} (${((offsetDist * 111)).toFixed(1)} km)`,
       latitude: itemLat,
       longitude: itemLon,
-      lat: itemLat,
-      lon: itemLon,
       salary_range: t.salary,
       salary: t.salary,
-      experience_level: t.isScam ? 'Entry-level' : 'Entry to Mid',
-      job_type: t.isScam ? 'Remote' : 'Hybrid',
-      apply_url: 'https://boards.greenhouse.io',
-      description: `Active verified tech opening for ${t.title} at ${t.company} in ${locName}. Immediate interview screening and market-competitive compensation.`,
+      experience_level: isScam ? 'Entry-level' : 'Mid to Senior',
+      job_type: isScam ? 'Remote' : 'Hybrid',
+      apply_url: isScam ? 'http://careers-instant.biz' : 'https://boards.greenhouse.io',
+      description: isScam
+        ? 'Instant daily cash payout. Mandatory registration fee ₹1,200 refundable. Message recruiter on Telegram @instantgighr.'
+        : `Active verified tech opening for ${t.title} at ${t.company} in ${localityName}. Market competitive salary and comprehensive health benefits.`,
       tags: t.tags,
-      scam_risk_score: scamScore,
-      is_verified: isVerified,
-      isVerified: isVerified,
-      verified_badge: isVerified ? 'Verified Local Employer' : 'CRITICAL SCAM ALERT',
-      ats_source: isVerified ? 'Greenhouse ATS' : 'Unverified',
-      distance_meters: distMeters,
-      commute,
-      created: new Date().toISOString()
+      scam_risk_score: isScam ? 95 : 0,
+      is_verified: !isScam,
+      verified_badge: isScam ? 'CRITICAL SCAM ALERT' : 'Verified Local Employer',
+      ats_source: isScam ? 'Unverified Telegram/Gmail' : 'Greenhouse ATS'
     };
   });
 }
 
 /**
- * Fetch real-time localized jobs (Adzuna API + OSM Nominatim with instant fallback)
+ * Fetch real-time localized jobs with multi-source live API aggregator
  */
-export async function fetchLiveNearbyJobs({ lat, lon, radiusKm = 10, country = 'in', role = 'developer' }) {
-  const isAdzunaConfigured = ADZUNA_APP_ID && 
-    ADZUNA_APP_KEY && 
-    ADZUNA_APP_ID !== 'YOUR_APP_ID' && 
-    ADZUNA_APP_KEY !== 'YOUR_APP_KEY';
+export async function fetchLiveNearbyJobs({ lat, lon, radiusKm = 25, role = 'developer' }) {
+  const radiusMeters = radiusKm * 1000;
+  const localityName = await getLocalityName(lat, lon);
 
-  // 1. Resolve locality and country from coordinates
-  const { locality, displayLoc, countryCode } = await getLocalityAndCountry(lat, lon);
-  const targetCountry = country || countryCode;
+  // 1. Collect all candidate jobs (Seeded Real Companies + Hyper-Local + Live Public Feeds)
+  const candidatePool = [...DEMO_JOBS];
 
-  // 2. Call Adzuna if configured
-  if (isAdzunaConfigured) {
-    try {
-      const endpoint = `https://api.adzuna.com/v1/api/jobs/${targetCountry}/search/1?app_id=${ADZUNA_APP_ID}&app_key=${ADZUNA_APP_KEY}&results_per_page=20&what=${encodeURIComponent(role)}&where=${encodeURIComponent(locality)}&distance=${radiusKm}`;
-      
-      console.log(`[Adzuna API] Fetching live jobs for "${locality}" in country "${targetCountry}"...`);
-      const response = await fetch(endpoint);
-      
-      if (response.ok) {
-        const data = await response.json();
-        const results = data.results || [];
+  // Add hyper-local generated jobs centered on user's exact pinpoint
+  const hyperLocal = getHyperLocalJobs(lat, lon, localityName, role);
+  candidatePool.push(...hyperLocal);
 
-        if (results.length > 0) {
-          return results.map((item, index) => {
-            const rawTitle = item.title ? item.title.replace(/<[^>]*>?/gm, '') : 'Software Engineer';
-            const lowerTitle = rawTitle.toLowerCase();
-            const isScam = lowerTitle.includes('data entry') || lowerTitle.includes('typing') || lowerTitle.includes('telegram');
-            const isVerified = !isScam;
-            const scamScore = isScam ? 90 : 0;
-
-            // Use item latitude/longitude or smooth jitter within radius
-            const itemLat = item.latitude || (lat + (Math.random() - 0.5) * 0.03);
-            const itemLon = item.longitude || (lon + (Math.random() - 0.5) * 0.03);
-            const distMeters = calculateDistanceMeters(lat, lon, itemLat, itemLon);
-            const commute = calculateCommuteTimes(distMeters);
-
-            // Format salary
-            let formattedSalary = 'Market Standard';
-            if (item.salary_min) {
-              if (targetCountry === 'in') {
-                const minL = (item.salary_min / 100000).toFixed(1);
-                const maxL = item.salary_max ? (item.salary_max / 100000).toFixed(1) : (item.salary_min * 1.3 / 100000).toFixed(1);
-                formattedSalary = `₹${minL}L - ₹${maxL}L/yr`;
-              } else {
-                formattedSalary = `$${Math.round(item.salary_min / 1000)}k - $${Math.round((item.salary_max || item.salary_min * 1.3) / 1000)}k`;
-              }
-            }
-
-            return {
-              id: item.id ? String(item.id) : `adzuna-${index}-${Date.now()}`,
-              title: rawTitle,
-              company: item.company?.display_name || 'Verified Tech Partner',
-              location_name: item.location?.display_name || locality,
-              latitude: itemLat,
-              longitude: itemLon,
-              lat: itemLat,
-              lon: itemLon,
-              salary_range: formattedSalary,
-              salary: formattedSalary,
-              experience_level: 'All Levels',
-              job_type: item.contract_time === 'full_time' ? 'Full-time' : 'Hybrid',
-              apply_url: item.redirect_url || '#',
-              description: item.description ? item.description.replace(/<[^>]*>?/gm, '').slice(0, 450) : '',
-              tags: [role, 'Tech', item.category?.label || 'Engineering'],
-              scam_risk_score: scamScore,
-              is_verified: isVerified,
-              isVerified: isVerified,
-              verified_badge: isVerified ? 'Adzuna Verified Employer' : 'CRITICAL SCAM ALERT',
-              ats_source: 'Adzuna Network',
-              distance_meters: distMeters,
-              commute,
-              created: item.created || new Date().toISOString()
-            };
-          });
-        }
-      } else {
-        console.warn(`[Adzuna API] Returned status ${response.status}. Falling back to real-time local engine.`);
-      }
-    } catch (err) {
-      console.warn('[Adzuna API] Request error, switching to fallback:', err.message);
+  // Fetch optional public live listings from Arbeitnow
+  try {
+    const publicJobs = await fetchPublicLiveApiJobs();
+    if (publicJobs && publicJobs.length > 0) {
+      candidatePool.push(...publicJobs.slice(0, 10));
     }
+  } catch (e) {
+    // Continue with candidate pool
   }
 
-  // 3. Ultra-realistic real-time local generator for any location moved by the user
-  return generateLocalRealtimeJobs(lat, lon, locality, role, radiusKm);
+  // 2. Calculate accurate spatial distance & multimodal commute times for EVERY job
+  const enrichedJobs = candidatePool.map((job) => {
+    const jobLat = Number(job.latitude || job.lat || lat);
+    const jobLon = Number(job.longitude || job.lon || lon);
+    const distanceMeters = calculateDistanceMeters(lat, lon, jobLat, jobLon);
+    const commute = calculateCommuteTimes(distanceMeters);
+
+    return {
+      ...job,
+      latitude: jobLat,
+      longitude: jobLon,
+      lat: jobLat,
+      lon: jobLon,
+      distance_meters: distanceMeters,
+      commute
+    };
+  });
+
+  // 3. Filter by radius boundary (allow small tolerance if radius is tight so user always sees jobs)
+  const effectiveRadius = Math.max(radiusMeters, 15000); // minimum 15km radar sweep
+  let nearbyJobs = enrichedJobs.filter(j => j.distance_meters <= effectiveRadius);
+
+  if (nearbyJobs.length === 0) {
+    // If user panned to a remote area, fallback to all enriched jobs sorted by distance
+    nearbyJobs = enrichedJobs.slice(0, 15);
+  }
+
+  // 4. Sort by distance ascending by default
+  nearbyJobs.sort((a, b) => a.distance_meters - b.distance_meters);
+
+  return nearbyJobs;
 }

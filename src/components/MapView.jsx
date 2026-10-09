@@ -1,8 +1,34 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { MapContainer, TileLayer, Marker, Circle, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
+import { Layers } from 'lucide-react';
 
-const CARTO_KEY = import.meta.env.VITE_CARTO_API_KEY || 'cb1_4f9y_1_217288460ae1d0b341b9d30b';
+const MAP_STYLES = {
+  positron: {
+    name: 'Positron',
+    url: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
+    subdomains: 'abcd'
+  },
+  voyager: {
+    name: 'Voyager',
+    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
+    subdomains: 'abcd'
+  },
+  dark: {
+    name: 'Dark Matter',
+    url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
+    subdomains: 'abcd'
+  },
+  osm: {
+    name: 'Streets (OSM)',
+    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    subdomains: 'abc'
+  }
+};
 
 // Map Resize Handler to prevent glitch & gray-screen unloaded tiles
 function MapResizeHandler() {
@@ -151,6 +177,10 @@ export default function MapView({
   onUserPinDragEnd,
   flyToTrigger
 }) {
+  const [mapStyleKey, setMapStyleKey] = useState('positron');
+  const [showStyleMenu, setShowStyleMenu] = useState(false);
+  const currentStyle = MAP_STYLES[mapStyleKey] || MAP_STYLES.positron;
+
   const userCoords = useMemo(() => [userLocation.lat, userLocation.lon], [userLocation.lat, userLocation.lon]);
   
   // Apply anti-overlap spiral jitter to job markers
@@ -181,10 +211,12 @@ export default function MapView({
         markerZoomAnimation={true}
         className="w-full h-full min-h-screen overflow-hidden"
       >
-        {/* Production CARTO Light Positron TileLayer with keepBuffer=12 and updateWhenIdle=false */}
+        {/* Production CARTO / OSM TileLayer with keepBuffer=12 and updateWhenIdle=false */}
         <TileLayer
-          url={`https://basemaps.cartocdn.com/rastertiles/light_all/{z}/{x}/{y}.png?key=${CARTO_KEY}`}
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
+          key={mapStyleKey}
+          url={currentStyle.url}
+          attribution={currentStyle.attribution}
+          subdomains={currentStyle.subdomains}
           maxZoom={19}
           minZoom={3}
           tileSize={256}
@@ -258,6 +290,39 @@ export default function MapView({
           );
         })}
       </MapContainer>
+
+      {/* Floating Map Theme Style Switcher (Top Right) */}
+      <div className="absolute top-20 right-4 z-20 pointer-events-auto flex flex-col items-end">
+        <button
+          onClick={() => setShowStyleMenu(!showStyleMenu)}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full glass-panel shadow-glass text-xs font-semibold text-slate-200 hover:text-white border border-white/10 hover:border-emerald-500/40 transition-all"
+          title="Switch Map Style"
+        >
+          <Layers className="w-3.5 h-3.5 text-emerald-400" />
+          <span className="text-[11px]">{currentStyle.name}</span>
+        </button>
+
+        {showStyleMenu && (
+          <div className="mt-2 p-1.5 rounded-2xl glass-panel shadow-glass-dark border border-white/15 space-y-1 animate-in fade-in slide-in-from-top-2 duration-150">
+            {Object.entries(MAP_STYLES).map(([key, style]) => (
+              <button
+                key={key}
+                onClick={() => {
+                  setMapStyleKey(key);
+                  setShowStyleMenu(false);
+                }}
+                className={`w-full flex items-center justify-between px-3 py-1.5 rounded-xl text-left text-xs font-medium transition-colors ${
+                  mapStyleKey === key
+                    ? 'bg-emerald-500 text-slate-950 font-bold'
+                    : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                <span>{style.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
