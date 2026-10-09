@@ -85,24 +85,66 @@ const userGpsIcon = L.divIcon({
   iconAnchor: [10, 10]
 });
 
+// Vector tile layer renderer for OpenFreeMap (Zero watermarks, Zero API keys)
+function VectorTileLayer({ styleUrl, attribution }) {
+  const map = useMap();
+
+  useEffect(() => {
+    if (!map) return;
+    
+    let glLayer = null;
+    try {
+      if (L.maplibreGL) {
+        glLayer = L.maplibreGL({
+          style: styleUrl,
+          attribution: attribution || '&copy; <a href="https://openfreemap.org">OpenFreeMap</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+        });
+        glLayer.addTo(map);
+      }
+    } catch (e) {
+      console.warn('MapLibre GL layer initialization error, falling back:', e);
+    }
+
+    return () => {
+      if (glLayer && map) {
+        try {
+          map.removeLayer(glLayer);
+        } catch (e) {}
+      }
+    };
+  }, [map, styleUrl, attribution]);
+
+  return null;
+}
+
 const TILE_STYLES = {
-  voyager: {
+  'ofm-positron': {
+    name: 'OpenFreeMap Positron',
+    type: 'vector',
+    url: 'https://tiles.openfreemap.org/styles/positron',
+    attribution: '&copy; <a href="https://openfreemap.org">OpenFreeMap</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+  },
+  'ofm-liberty': {
+    name: 'OpenFreeMap Liberty',
+    type: 'vector',
+    url: 'https://tiles.openfreemap.org/styles/liberty',
+    attribution: '&copy; <a href="https://openfreemap.org">OpenFreeMap</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+  },
+  'voyager': {
     name: 'CartoDB Voyager',
+    type: 'raster',
     url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
     attribution: '&copy; OpenStreetMap contributors &copy; CARTO'
   },
-  positron: {
-    name: 'Apple/Positron Light',
-    url: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png',
-    attribution: '&copy; OpenStreetMap contributors &copy; CARTO'
-  },
-  osm: {
+  'osm': {
     name: 'OpenStreetMap Standard',
+    type: 'raster',
     url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
     attribution: '&copy; OpenStreetMap contributors'
   },
-  dark: {
+  'dark': {
     name: 'Dark Matter',
+    type: 'raster',
     url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
     attribution: '&copy; OpenStreetMap contributors &copy; CARTO'
   }
@@ -116,8 +158,9 @@ export default function MapView({
   radiusMeters = 25000,
   onMapCenterChange
 }) {
-  const [activeTileStyle, setActiveTileStyle] = React.useState('voyager');
+  const [activeTileStyle, setActiveTileStyle] = React.useState('ofm-positron');
   const defaultPosition = useMemo(() => [userLocation.lat, userLocation.lon], [userLocation.lat, userLocation.lon]);
+  const currentStyle = TILE_STYLES[activeTileStyle] || TILE_STYLES['ofm-positron'];
 
   return (
     <div className="absolute inset-0 w-full h-full z-0">
@@ -128,14 +171,22 @@ export default function MapView({
         zoomControl={false}
         className="w-full h-full"
       >
-        {/* 100% Free Zero-Cost Map Tiles (No API key required) */}
-        <TileLayer
-          key={activeTileStyle}
-          url={TILE_STYLES[activeTileStyle].url}
-          subdomains="abcd"
-          maxZoom={19}
-          attribution={TILE_STYLES[activeTileStyle].attribution}
-        />
+        {/* OpenFreeMap Vector Layer or Fallback Raster Layer */}
+        {currentStyle.type === 'vector' ? (
+          <VectorTileLayer
+            key={activeTileStyle}
+            styleUrl={currentStyle.url}
+            attribution={currentStyle.attribution}
+          />
+        ) : (
+          <TileLayer
+            key={activeTileStyle}
+            url={currentStyle.url}
+            subdomains="abcd"
+            maxZoom={19}
+            attribution={currentStyle.attribution}
+          />
+        )}
 
         {/* Map Programmatic Controller */}
         <MapController center={userLocation} zoom={14} selectedJob={selectedJob} />
