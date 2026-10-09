@@ -17,25 +17,30 @@ function MapResizeHandler() {
   return null;
 }
 
-// Controller to programmatically pan/fly map when user coordinates change
-function MapController({ center, zoom, selectedJob }) {
+// Leaflet Auto-Pan Component listening to user location updates
+function FlyToUser({ coords }) {
+  const map = useMap();
+  useEffect(() => {
+    if (coords && coords.lat && coords.lon) {
+      map.flyTo([coords.lat, coords.lon], 14, { duration: 1.5 });
+    }
+  }, [coords, map]);
+  return null;
+}
+
+// Controller to programmatically pan/fly map when selected job changes
+function JobFocusController({ selectedJob }) {
   const map = useMap();
 
   useEffect(() => {
     if (selectedJob) {
       map.flyTo([selectedJob.latitude, selectedJob.longitude], Math.max(map.getZoom(), 15), {
         animate: true,
-        duration: 1.5,
-        easeLinearity: 0.25
-      });
-    } else if (center) {
-      map.flyTo([center.lat, center.lon], zoom || 14, {
-        animate: true,
-        duration: 1.5,
+        duration: 1.2,
         easeLinearity: 0.25
       });
     }
-  }, [center, zoom, selectedJob, map]);
+  }, [selectedJob, map]);
 
   return null;
 }
@@ -66,7 +71,7 @@ function createJobMarkerIcon(job, isSelected) {
   const isCaution = (job.scam_risk_score || 0) >= 20 && (job.scam_risk_score || 0) < 50;
 
   // Extract short salary label for the pin
-  let salaryLabel = job.salary_range || 'Apply';
+  let salaryLabel = job.salary_range || job.salary || 'Apply';
   if (salaryLabel.includes('-')) {
     salaryLabel = salaryLabel.split('-')[0].trim();
   }
@@ -98,13 +103,13 @@ function createJobMarkerIcon(job, isSelected) {
 }
 
 /**
- * Custom User GPS Marker Icon
+ * Custom User GPS Marker Icon (Google Maps Style Blue Pulse)
  */
 const userGpsIcon = L.divIcon({
   className: 'radar-custom-marker',
   html: `<div class="user-gps-pulse"></div>`,
-  iconSize: [20, 20],
-  iconAnchor: [10, 10]
+  iconSize: [22, 22],
+  iconAnchor: [11, 11]
 });
 
 export default function MapView({
@@ -146,8 +151,11 @@ export default function MapView({
         {/* Gray-Screen & Resize Invalidation Handler */}
         <MapResizeHandler />
 
-        {/* Map Programmatic Controller */}
-        <MapController center={userLocation} zoom={15} selectedJob={selectedJob} />
+        {/* Auto-Pan to User Coordinates on update */}
+        <FlyToUser coords={userLocation} />
+
+        {/* Focus selected job */}
+        <JobFocusController selectedJob={selectedJob} />
 
         {/* Real-time Map Movement & Click Handler (Uber/Google Maps style) */}
         <MapEventsHandler onLocationChange={onMapCenterChange} />
@@ -165,20 +173,20 @@ export default function MapView({
           }}
         />
 
-        {/* Google Maps Real-time Accuracy Ring */}
+        {/* Google Maps Precision Boundary Circle */}
         <Circle
           center={[userLocation.lat, userLocation.lon]}
-          radius={accuracy || 100}
+          radius={accuracy || 200}
           pathOptions={{
-            color: '#3b82f6',
-            fillColor: '#3b82f6',
+            color: '#007AFF',
+            fillColor: '#007AFF',
             fillOpacity: 0.15,
             weight: 1,
             stroke: true
           }}
         />
 
-        {/* User GPS Center Blip - Draggable to allow 100% pinpoint manual precision */}
+        {/* Live User GPS Marker (Draggable for pinpoint manual precision) */}
         <Marker
           position={[userLocation.lat, userLocation.lon]}
           icon={userGpsIcon}

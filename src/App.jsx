@@ -9,30 +9,26 @@ import ReportScamModal from './components/ReportScamModal';
 import RadarScanEffect from './components/RadarScanEffect';
 import StatsPill from './components/StatsPill';
 import GpsLocateButton from './components/GpsLocateButton';
-import { useUserLocation } from './hooks/useUserLocation';
+import { useLiveLocation } from './hooks/useLiveLocation';
 import { fetchLiveNearbyJobs } from './services/jobsApi';
 import { reverseGeocode } from './services/geocodingService';
 import { INITIAL_HUBS } from './data/demoJobs';
-import { Compass, CheckCircle2, Loader2, Radar } from 'lucide-react';
+import { Compass, CheckCircle2, Loader2 } from 'lucide-react';
 
 export default function App() {
-  // Use the Google Maps dual-strategy location hook (GPS -> IP fallback)
-  const { 
-    coords: detectedCoords, 
-    accuracy: detectedAccuracy, 
-    loading: isLocating, 
-    source: locationSource, 
-    locateUser, 
-    setCoords: setHookCoords 
-  } = useUserLocation();
-
-  const [currentCenter, setCurrentCenter] = useState(detectedCoords);
-  const [gpsAccuracy, setGpsAccuracy] = useState(detectedAccuracy);
-  const [currentLocationName, setCurrentLocationName] = useState('Detecting Area...');
+  // Real coordinates state (will be populated immediately by useLiveLocation)
+  const [currentCenter, setCurrentCenter] = useState({
+    lat: 12.9352,
+    lon: 77.6245
+  });
+  const [gpsAccuracy, setGpsAccuracy] = useState(150);
+  const [locationSource, setLocationSource] = useState('detecting');
+  const [currentLocationName, setCurrentLocationName] = useState('Detecting Location...');
   const [selectedRadius, setSelectedRadius] = useState(25000); // 25km default
   const [searchQuery, setSearchQuery] = useState('');
   const [showFilters, setShowFilters] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
+  const [isLocating, setIsLocating] = useState(false);
   const [toastMessage, setToastMessage] = useState(null);
 
   // Filters state
@@ -58,7 +54,7 @@ export default function App() {
     setTimeout(() => setToastMessage(null), 3500);
   };
 
-  // Real-Time Job Fetching pipeline (triggered on map drag/move or location change)
+  // Real-Time Job Fetching pipeline (triggered immediately on real location ready & map movement)
   const loadNearbyJobs = useCallback(async (lat, lon, radius, currentFilters, query) => {
     setIsScanning(true);
     const startTime = performance.now();
@@ -125,7 +121,6 @@ export default function App() {
   // Update center coordinate & reverse geocode
   const updateCenter = useCallback(async (lat, lon, name = null, accuracy = null) => {
     setCurrentCenter({ lat, lon });
-    setHookCoords({ lat, lon });
     if (accuracy) setGpsAccuracy(accuracy);
     loadNearbyJobs(lat, lon, selectedRadius, filters, searchQuery);
 
@@ -135,7 +130,32 @@ export default function App() {
       const locName = await reverseGeocode(lat, lon);
       setCurrentLocationName(locName);
     }
-  }, [selectedRadius, filters, searchQuery, loadNearbyJobs, setHookCoords]);
+  }, [selectedRadius, filters, searchQuery, loadNearbyJobs]);
+
+  // Handle location ready from useLiveLocation
+  const handleLocationReady = useCallback((loc) => {
+    console.log("📍 Location Ready Handler invoked:", loc);
+    setCurrentCenter({ lat: loc.lat, lon: loc.lon });
+    setGpsAccuracy(loc.accuracy);
+    setLocationSource(loc.source);
+
+    // Immediately fetch jobs at the user's real location
+    loadNearbyJobs(loc.lat, loc.lon, selectedRadius, filters, searchQuery);
+
+    // Reverse geocode locality
+    reverseGeocode(loc.lat, loc.lon).then(name => {
+      if (name) setCurrentLocationName(name);
+    });
+
+    if (loc.source === 'gps') {
+      showToast(`📍 Real GPS Acquired (±${loc.accuracy}m precision)`);
+    } else if (loc.source === 'ip') {
+      showToast(`📍 Centered on your area: ${loc.city || 'Detected Location'}`);
+    }
+  }, [selectedRadius, filters, searchQuery, loadNearbyJobs]);
+
+  // Hook prompts for browser location permission on mount
+  useLiveLocation(handleLocationReady);
 
   // Debounced handler for Map movement (800ms debounce to avoid API spam while dragging)
   const handleMapLocationChange = useCallback((lat, lon) => {
@@ -148,34 +168,48 @@ export default function App() {
     }, 800);
   }, [updateCenter]);
 
-  // Sync when hook acquires initial location
-  useEffect(() => {
-    if (detectedCoords && (detectedCoords.lat !== currentCenter.lat || detectedCoords.lon !== currentCenter.lon)) {
-      updateCenter(detectedCoords.lat, detectedCoords.lon, null, detectedAccuracy);
-      if (locationSource === 'gps') {
-        showToast(`📍 GPS locked with ±${detectedAccuracy}m precision`);
-      } else if (locationSource === 'ip') {
-        showToast(`📍 Centered on your area`);
-      }
-    }
-  }, [detectedCoords, detectedAccuracy, locationSource]);
-
   // Re-fetch when radius, filters, or search query changes
   useEffect(() => {
     loadNearbyJobs(currentCenter.lat, currentCenter.lon, selectedRadius, filters, searchQuery);
   }, [selectedRadius, filters, searchQuery, currentCenter.lat, currentCenter.lon, loadNearbyJobs]);
 
-  // Trigger Locate Me using hook
+  // Manual Locate Me button click
   const handleLocateMe = async () => {
-    const res = await locateUser(true);
-    if (res && res.coords) {
-      await updateCenter(res.coords.lat, res.coords.lon, null, res.accuracy);
-      if (res.source === 'gps') {
-        showToast(`📍 Found exact GPS location (±${res.accuracy}m accuracy)`);
-      } else if (res.source === 'ip') {
-        showToast(`📍 Centered on your area`);
-      }
+    setIsLocating(true);
+    if (!navigator.geolocation) {
+      setIsLocating(false);
+      return;
     }
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        setIsLocating(false);
+        handleLocationReady({
+          lat: position.coords.latitude,
+          lon: position.coords.longitude,
+          accuracy: Math.round(position.coords.accuracy),
+          source: 'gps'
+        });
+      },
+      (error) => {
+        setIsLocating(false);
+        fetch('https://ipapi.co/json/')
+          .then(res => res.json())
+          .then(data => {
+            if (data.latitude && data.longitude) {
+              handleLocationReady({
+                lat: parseFloat(data.latitude),
+                lon: parseFloat(data.longitude),
+                accuracy: 5000,
+                city: data.city,
+                source: 'ip'
+              });
+            }
+          })
+          .catch(e => console.error(e));
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+    );
   };
 
   // Filter change helper
