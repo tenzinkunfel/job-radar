@@ -85,6 +85,29 @@ const userGpsIcon = L.divIcon({
   iconAnchor: [10, 10]
 });
 
+const TILE_STYLES = {
+  voyager: {
+    name: 'CartoDB Voyager',
+    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
+    attribution: '&copy; OpenStreetMap contributors &copy; CARTO'
+  },
+  positron: {
+    name: 'Apple/Positron Light',
+    url: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png',
+    attribution: '&copy; OpenStreetMap contributors &copy; CARTO'
+  },
+  osm: {
+    name: 'OpenStreetMap Standard',
+    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    attribution: '&copy; OpenStreetMap contributors'
+  },
+  dark: {
+    name: 'Dark Matter',
+    url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
+    attribution: '&copy; OpenStreetMap contributors &copy; CARTO'
+  }
+};
+
 export default function MapView({
   userLocation,
   jobs = [],
@@ -93,6 +116,7 @@ export default function MapView({
   radiusMeters = 25000,
   onMapCenterChange
 }) {
+  const [activeTileStyle, setActiveTileStyle] = React.useState('voyager');
   const defaultPosition = useMemo(() => [userLocation.lat, userLocation.lon], [userLocation.lat, userLocation.lon]);
 
   return (
@@ -104,12 +128,13 @@ export default function MapView({
         zoomControl={false}
         className="w-full h-full"
       >
-        {/* CartoDB Positron Vector/Raster Tiles (Clean Apple Maps aesthetic) */}
+        {/* 100% Free Zero-Cost Map Tiles (No API key required) */}
         <TileLayer
-          url="https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
+          key={activeTileStyle}
+          url={TILE_STYLES[activeTileStyle].url}
           subdomains="abcd"
           maxZoom={19}
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
+          attribution={TILE_STYLES[activeTileStyle].attribution}
         />
 
         {/* Map Programmatic Controller */}
@@ -147,8 +172,26 @@ export default function MapView({
               }}
             />
           );
-        })}
       </MapContainer>
+
+      {/* Map Style Selector Pill (Top Right) */}
+      <div className="absolute top-20 right-4 z-20 pointer-events-auto flex flex-col items-end">
+        <div className="flex items-center gap-1 p-1 rounded-2xl glass-panel shadow-glass text-xs">
+          {Object.entries(TILE_STYLES).map(([key, style]) => (
+            <button
+              key={key}
+              onClick={() => setActiveTileStyle(key)}
+              className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold transition-all ${
+                activeTileStyle === key
+                  ? 'bg-emerald-500 text-slate-950 shadow-md scale-105'
+                  : 'text-slate-300 hover:text-white hover:bg-white/10'
+              }`}
+            >
+              {style.name.split(' ')[0]}
+            </button>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
