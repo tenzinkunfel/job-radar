@@ -170,8 +170,21 @@ export default function MapView({
           />
         )}
 
-        {/* User GPS Center Blip */}
-        <Marker position={[userLocation.lat, userLocation.lon]} icon={userGpsIcon} />
+        {/* User GPS Center Blip - Draggable to allow 100% pinpoint manual precision */}
+        <Marker
+          position={[userLocation.lat, userLocation.lon]}
+          icon={userGpsIcon}
+          draggable={true}
+          eventHandlers={{
+            dragend: (e) => {
+              const marker = e.target;
+              const pos = marker.getLatLng();
+              if (onMapCenterChange) {
+                onMapCenterChange(pos.lat, pos.lng);
+              }
+            }
+          }}
+        />
 
         {/* Job Marker Pills */}
         {jobs.map((job) => {

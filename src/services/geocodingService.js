@@ -1,6 +1,40 @@
 import { INITIAL_HUBS } from '../data/demoJobs.js';
 
 /**
+ * Live address search autocomplete via OpenStreetMap Nominatim
+ */
+export async function searchAddressesAutocomplete(query) {
+  if (!query || query.trim().length < 2) return [];
+
+  try {
+    const encoded = encodeURIComponent(query.trim());
+    const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encoded}&addressdetails=1&limit=5`, {
+      headers: {
+        'Accept-Language': 'en',
+        'User-Agent': 'JobRadarApp/1.0 (web-client)'
+      }
+    });
+
+    if (!res.ok) return [];
+    const data = await res.json();
+    if (Array.isArray(data)) {
+      return data.map(item => ({
+        displayName: item.display_name,
+        name: item.name || item.display_name.split(',')[0],
+        city: item.address?.city || item.address?.town || item.address?.suburb || item.address?.state_district || item.display_name.split(',')[0],
+        country: item.address?.country || '',
+        lat: parseFloat(item.lat),
+        lon: parseFloat(item.lon),
+        type: item.type
+      }));
+    }
+  } catch (err) {
+    console.warn('Address autocomplete error:', err.message);
+  }
+  return [];
+}
+
+/**
  * Geocode user search query to (lat, lon) via OpenStreetMap Nominatim
  */
 export async function searchAddress(query) {
