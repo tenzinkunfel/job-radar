@@ -10,6 +10,7 @@ import RadarScanEffect from './components/RadarScanEffect';
 import StatsPill from './components/StatsPill';
 import GpsLocateButton from './components/GpsLocateButton';
 import LocationPromptModal from './components/LocationPromptModal';
+import LocationPermissionBanner from './components/LocationPermissionBanner';
 import { useLiveLocation } from './hooks/useLiveLocation';
 import { fetchLiveNearbyJobs } from './services/jobsApi';
 import { reverseGeocode } from './services/geocodingService';
@@ -183,8 +184,8 @@ export default function App() {
     }
   }, [selectedRadius, filters, searchQuery, loadNearbyJobs]);
 
-  // Hook prompts for browser location permission on mount
-  useLiveLocation(handleLocationReady);
+  // Hook prompts for browser location permission and provides requestGpsPosition
+  const { permissionState, requestGpsPosition } = useLiveLocation(handleLocationReady);
 
   // Map panning movement handler: ONLY updates viewportCenter, NEVER moves the blue user pin!
   const handleMapViewportChange = useCallback((lat, lon) => {
@@ -357,12 +358,20 @@ export default function App() {
           </div>
         </div>
 
+        {/* Floating High-Visibility GPS Permission & Locality Banner */}
+        <LocationPermissionBanner
+          permissionState={permissionState}
+          source={locationSource}
+          onGrantGps={requestGpsPosition}
+          onOpenManualModal={() => setIsLocationModalOpen(true)}
+        />
+
         {/* Floating Search Pill with Address Autocomplete & Quick Tech Hubs */}
         <SearchBar
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
           onLocationSelect={handleLocalitySelect}
-          onLocateUser={handleLocateMe}
+          onLocateUser={requestGpsPosition}
           isLocating={isLocating}
           currentLocationName={currentLocationName}
           toggleFilters={() => setShowFilters(!showFilters)}
