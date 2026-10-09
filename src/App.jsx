@@ -9,18 +9,26 @@ import ReportScamModal from './components/ReportScamModal';
 import RadarScanEffect from './components/RadarScanEffect';
 import StatsPill from './components/StatsPill';
 import GpsLocateButton from './components/GpsLocateButton';
+import LocationPromptModal from './components/LocationPromptModal';
 import { useLiveLocation } from './hooks/useLiveLocation';
 import { fetchLiveNearbyJobs } from './services/jobsApi';
 import { reverseGeocode } from './services/geocodingService';
-import { INITIAL_HUBS } from './data/demoJobs';
-import { Compass, CheckCircle2, Loader2 } from 'lucide-react';
+import { calculateDistanceMeters } from './services/jobService';
+import { Compass, CheckCircle2, Loader2, Target, Crosshair, MapPin } from 'lucide-react';
 
 export default function App() {
-  // Real coordinates state (will be populated immediately by useLiveLocation)
-  const [currentCenter, setCurrentCenter] = useState({
+  // 1. User's FIXED physical / calibrated coordinates (where the blue pin stays anchored)
+  const [userLocation, setUserLocation] = useState({
     lat: 12.9352,
     lon: 77.6245
   });
+
+  // 2. Map viewport camera center (updates freely as user pans around without moving the blue pin)
+  const [viewportCenter, setViewportCenter] = useState({
+    lat: 12.9352,
+    lon: 77.6245
+  });
+
   const [gpsAccuracy, setGpsAccuracy] = useState(150);
   const [locationSource, setLocationSource] = useState('detecting');
   const [currentLocationName, setCurrentLocationName] = useState('Detecting Location...');
@@ -30,6 +38,7 @@ export default function App() {
   const [isScanning, setIsScanning] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
   const [toastMessage, setToastMessage] = useState(null);
+  const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
 
   // Filters state
   const [filters, setFilters] = useState({
@@ -47,8 +56,6 @@ export default function App() {
   const [queryLatency, setQueryLatency] = useState(4);
   const [querySource, setQuerySource] = useState('Real-Time Live Feed');
 
-  const moveDebounceTimer = useRef(null);
-
   const [flyToTrigger, setFlyToTrigger] = useState(0);
 
   const showToast = (msg) => {
@@ -56,7 +63,7 @@ export default function App() {
     setTimeout(() => setToastMessage(null), 3500);
   };
 
-  // Real-Time Job Fetching pipeline (triggered immediately on real location ready, map movement, or manual calibration)
+  // Real-Time Job Fetching pipeline (triggered on user location update, radius/filter change)
   const loadNearbyJobs = useCallback(async (lat, lon, radius, currentFilters, query) => {
     setIsScanning(true);
     const startTime = performance.now();
@@ -120,13 +127,14 @@ export default function App() {
     }
   }, []);
 
-  // Update center coordinate, recalculate distances & commute times, and reverse geocode
-  const updateCenter = useCallback(async (lat, lon, name = null, accuracy = null, shouldFly = false) => {
-    setCurrentCenter({ lat, lon });
+  // Update FIXED User Location & recalculate all distances & commute times
+  const updateFixedUserLocation = useCallback(async (lat, lon, name = null, accuracy = null, shouldFly = true) => {
+    setUserLocation({ lat, lon });
+    setViewportCenter({ lat, lon });
     if (accuracy) setGpsAccuracy(accuracy);
     if (shouldFly) setFlyToTrigger(prev => prev + 1);
 
-    // Recalculate all distances and commute times for this calibrated position
+    // Recalculate all distances and commute times relative to this calibrated fixed spot
     loadNearbyJobs(lat, lon, selectedRadius, filters, searchQuery);
 
     if (name) {
@@ -137,27 +145,30 @@ export default function App() {
     }
   }, [selectedRadius, filters, searchQuery, loadNearbyJobs]);
 
-  // Handle manual calibration via draggable user pin
+  // Handle manual calibration via draggable blue user pin
   const handleUserPinDragEnd = useCallback((lat, lon) => {
-    updateCenter(lat, lon, null, null, false);
+    updateFixedUserLocation(lat, lon, null, 25, false);
+    setLocationSource('manual');
     showToast(`📍 Location calibrated: [${lat.toFixed(4)}, ${lon.toFixed(4)}]`);
-  }, [updateCenter]);
+  }, [updateFixedUserLocation]);
 
   // Handle locality picker selection (instant jump with map.flyTo)
   const handleLocalitySelect = useCallback((hub) => {
-    updateCenter(hub.lat, hub.lon, hub.name, 100, true);
+    updateFixedUserLocation(hub.lat, hub.lon, hub.name, 100, true);
+    setLocationSource('locality');
     showToast(`🚀 Flying to ${hub.name}...`);
-  }, [updateCenter]);
+  }, [updateFixedUserLocation]);
 
   // Handle location ready from useLiveLocation
   const handleLocationReady = useCallback((loc) => {
-    console.log("📍 Location Ready Handler invoked:", loc);
-    setCurrentCenter({ lat: loc.lat, lon: loc.lon });
+    console.log("📍 Real Location Acquired:", loc);
+    setUserLocation({ lat: loc.lat, lon: loc.lon });
+    setViewportCenter({ lat: loc.lat, lon: loc.lon });
     setGpsAccuracy(loc.accuracy);
     setLocationSource(loc.source);
     setFlyToTrigger(prev => prev + 1);
 
-    // Immediately fetch jobs & calculate commute matrix
+    // Fetch jobs & calculate commute matrix
     loadNearbyJobs(loc.lat, loc.lon, selectedRadius, filters, searchQuery);
 
     // Reverse geocode locality
@@ -166,36 +177,31 @@ export default function App() {
     });
 
     if (loc.source === 'gps') {
-      showToast(`📍 Real GPS Acquired (±${loc.accuracy}m precision)`);
+      showToast(`📍 High-Accuracy GPS Acquired (±${loc.accuracy}m)`);
     } else if (loc.source === 'ip') {
-      showToast(`📍 Centered on your area: ${loc.city || 'Detected Location'}`);
+      showToast(`📍 Centered on your area: ${loc.city || 'Detected Area'}`);
     }
   }, [selectedRadius, filters, searchQuery, loadNearbyJobs]);
 
   // Hook prompts for browser location permission on mount
   useLiveLocation(handleLocationReady);
 
-  // Debounced handler for Map panning movement
-  const handleMapLocationChange = useCallback((lat, lon) => {
-    if (moveDebounceTimer.current) {
-      clearTimeout(moveDebounceTimer.current);
-    }
-
-    moveDebounceTimer.current = setTimeout(() => {
-      updateCenter(lat, lon, null, null, false);
-    }, 800);
-  }, [updateCenter]);
+  // Map panning movement handler: ONLY updates viewportCenter, NEVER moves the blue user pin!
+  const handleMapViewportChange = useCallback((lat, lon) => {
+    setViewportCenter({ lat, lon });
+  }, []);
 
   // Re-fetch when radius, filters, or search query changes
   useEffect(() => {
-    loadNearbyJobs(currentCenter.lat, currentCenter.lon, selectedRadius, filters, searchQuery);
-  }, [selectedRadius, filters, searchQuery, currentCenter.lat, currentCenter.lon, loadNearbyJobs]);
+    loadNearbyJobs(userLocation.lat, userLocation.lon, selectedRadius, filters, searchQuery);
+  }, [selectedRadius, filters, searchQuery, userLocation.lat, userLocation.lon, loadNearbyJobs]);
 
   // Manual Locate Me button click
   const handleLocateMe = async () => {
     setIsLocating(true);
     if (!navigator.geolocation) {
       setIsLocating(false);
+      showToast('⚠️ Geolocation not supported by browser');
       return;
     }
 
@@ -211,23 +217,18 @@ export default function App() {
       },
       (error) => {
         setIsLocating(false);
-        fetch('https://ipapi.co/json/')
-          .then(res => res.json())
-          .then(data => {
-            if (data.latitude && data.longitude) {
-              handleLocationReady({
-                lat: parseFloat(data.latitude),
-                lon: parseFloat(data.longitude),
-                accuracy: 5000,
-                city: data.city,
-                source: 'ip'
-              });
-            }
-          })
-          .catch(e => console.error(e));
+        console.warn('GPS prompt error:', error.message);
+        setIsLocationModalOpen(true);
       },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
     );
+  };
+
+  // Re-center camera back to user pin
+  const handleRecenterOnUserPin = () => {
+    setViewportCenter(userLocation);
+    setFlyToTrigger(prev => prev + 1);
+    showToast('📍 Re-centered on your location');
   };
 
   // Filter change helper
@@ -248,12 +249,21 @@ export default function App() {
   const hasActiveFilters = filters.experience !== 'all' || filters.jobType !== 'all' || filters.verifiedOnly || filters.sortBy !== 'distance' || Boolean(searchQuery);
   const verifiedCount = jobs.filter(j => j.is_verified && (j.scam_risk_score || 0) < 30).length;
 
+  // Check if camera viewport is far from the user's fixed blue pin
+  const pannedDistanceMeters = calculateDistanceMeters(
+    userLocation.lat,
+    userLocation.lon,
+    viewportCenter.lat,
+    viewportCenter.lon
+  );
+  const isPannedFar = pannedDistanceMeters > 3000;
+
   return (
     <div className="relative w-full h-full min-h-screen overflow-hidden bg-slate-950 font-sans text-slate-100 select-none">
       
-      {/* 1. Fullscreen Interactive Map Canvas (Live MapEvents on moveend + Draggable Calibration Pin) */}
+      {/* 1. Fullscreen Interactive Map Canvas (Blue pin stays 100% FIXED at userLocation) */}
       <MapView
-        userLocation={currentCenter}
+        userLocation={userLocation}
         accuracy={gpsAccuracy}
         jobs={jobs}
         selectedJob={selectedJob}
@@ -262,7 +272,7 @@ export default function App() {
           setDetailedJob(job);
         }}
         radiusMeters={selectedRadius}
-        onMapCenterChange={handleMapLocationChange}
+        onMapCenterChange={handleMapViewportChange}
         onUserPinDragEnd={handleUserPinDragEnd}
         flyToTrigger={flyToTrigger}
       />
@@ -270,7 +280,20 @@ export default function App() {
       {/* 2. Radar Scan Sweep Animation */}
       <RadarScanEffect isScanning={isScanning} />
 
-      {/* 3. Floating Google Maps Style Crosshair Locate Button */}
+      {/* 3. Floating Re-Center Button when user pans away from their blue pin */}
+      {isPannedFar && (
+        <div className="absolute bottom-28 sm:bottom-32 left-1/2 -translate-x-1/2 z-30 pointer-events-auto animate-in fade-in slide-in-from-bottom-2 duration-200">
+          <button
+            onClick={handleRecenterOnUserPin}
+            className="flex items-center gap-2 px-4 py-2 rounded-full bg-blue-600/90 hover:bg-blue-500 text-white font-bold text-xs shadow-xl shadow-blue-900/50 backdrop-blur-md border border-blue-400/40 transition-all active:scale-95"
+          >
+            <Target className="w-4 h-4 text-blue-200 animate-spin-slow" />
+            <span>Re-center on My Location</span>
+          </button>
+        </div>
+      )}
+
+      {/* 4. Floating Google Maps Style Crosshair Locate Button */}
       <GpsLocateButton
         onLocate={handleLocateMe}
         isLocating={isLocating}
@@ -278,7 +301,7 @@ export default function App() {
         source={locationSource}
       />
 
-      {/* 4. Real-Time Scanning Pill (Top Indicator) */}
+      {/* 5. Real-Time Scanning Pill (Top Indicator) */}
       {isScanning && (
         <div className="absolute top-20 inset-x-0 mx-auto w-max z-40 animate-in fade-in slide-in-from-top-3 duration-200 pointer-events-none">
           <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-slate-900/90 backdrop-blur-md border border-emerald-500/40 text-xs font-semibold text-emerald-300 shadow-glass">
@@ -288,7 +311,7 @@ export default function App() {
         </div>
       )}
 
-      {/* 5. Top Toast Notification */}
+      {/* 6. Top Toast Notification */}
       {toastMessage && (
         <div className="absolute top-24 inset-x-0 mx-auto w-max max-w-sm z-40 animate-in fade-in slide-in-from-top-4 duration-300 pointer-events-auto">
           <div className="flex items-center gap-2 px-4 py-2 rounded-2xl glass-panel shadow-glass-dark border border-blue-500/40 text-xs font-semibold text-blue-200">
@@ -298,7 +321,7 @@ export default function App() {
         </div>
       )}
 
-      {/* 6. Top Floating Navigation & Search Bar (Uber / Apple Maps Style) */}
+      {/* 7. Top Floating Navigation & Search Bar (Uber / Apple Maps Style) */}
       <div className="absolute top-0 inset-x-0 p-3 sm:p-4 z-30 flex flex-col items-center gap-2 pointer-events-none">
         
         {/* Brand Header & Status Pill */}
@@ -315,11 +338,23 @@ export default function App() {
             </span>
           </div>
 
-          <StatsPill
-            latencyMs={queryLatency}
-            verifiedCount={verifiedCount}
-            source={querySource}
-          />
+          <div className="flex items-center gap-1.5">
+            {/* Accuracy Calibrate Quick Action Pill */}
+            <button
+              onClick={() => setIsLocationModalOpen(true)}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-2xl glass-panel shadow-glass text-xs font-semibold text-blue-300 hover:text-white border border-blue-500/30 hover:border-blue-400 transition-all pointer-events-auto"
+              title="Calibrate exact location"
+            >
+              <Crosshair className="w-3.5 h-3.5 text-blue-400" />
+              <span className="text-[11px] hidden sm:inline">Calibrate Spot</span>
+            </button>
+
+            <StatsPill
+              latencyMs={queryLatency}
+              verifiedCount={verifiedCount}
+              source={querySource}
+            />
+          </div>
         </div>
 
         {/* Floating Search Pill with Address Autocomplete & Quick Tech Hubs */}
@@ -353,7 +388,7 @@ export default function App() {
         </div>
       </div>
 
-      {/* 7. Draggable Apple Maps Style Bottom Drawer */}
+      {/* 8. Draggable Apple Maps Style Bottom Drawer */}
       <JobBottomSheet
         jobs={jobs}
         selectedJob={selectedJob}
@@ -368,7 +403,7 @@ export default function App() {
         onReportScam={(job) => setReportingJob(job)}
       />
 
-      {/* 8. Job Detail Modal */}
+      {/* 9. Job Detail Modal */}
       {detailedJob && (
         <JobDetailModal
           job={detailedJob}
@@ -380,13 +415,25 @@ export default function App() {
         />
       )}
 
-      {/* 9. Report Scam Modal */}
+      {/* 10. Report Scam Modal */}
       {reportingJob && (
         <ReportScamModal
           job={reportingJob}
           onClose={() => setReportingJob(null)}
         />
       )}
+
+      {/* 11. Location Calibration & Accuracy Prompt Modal */}
+      <LocationPromptModal
+        isOpen={isLocationModalOpen}
+        onClose={() => setIsLocationModalOpen(false)}
+        onLocateGPS={handleLocateMe}
+        isLocating={isLocating}
+        onSelectLocation={handleLocalitySelect}
+        currentLocationName={currentLocationName}
+        source={locationSource}
+        accuracy={gpsAccuracy}
+      />
     </div>
   );
 }
