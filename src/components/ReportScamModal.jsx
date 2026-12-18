@@ -1,22 +1,37 @@
-import React, { useState } from 'react';
-import { X, ShieldAlert, CheckCircle2, Send, AlertTriangle } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { X, ShieldAlert, CheckCircle2, Send } from 'lucide-react';
 import { submitScamReport } from '../supabaseClient';
+import { animateModalEnter } from '../utils/motion';
 
 const REPORT_REASONS = [
-  'Demanded upfront registration or training fee / deposit',
+  'Demanded upfront registration or training fee',
   'Redirected to unverified Telegram or WhatsApp group',
-  'Recruiter using free email (@gmail/@yahoo) instead of company domain',
-  'Unrealistic guaranteed salary for simple data typing tasks',
+  'Recruiter using free email instead of company domain',
+  'Unrealistic guaranteed salary for simple typing tasks',
   'Suspected phishing link or credential theft',
-  'Company impersonation / fake recruiter'
+  'Company impersonation'
 ];
 
 export default function ReportScamModal({ job, onClose }) {
   const [selectedReason, setSelectedReason] = useState(REPORT_REASONS[0]);
   const [details, setDetails] = useState('');
-  const [reporterEmail, setReporterEmail] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSubmitted, setIsSubmitted] = useState(false);
+  const cardRef = useRef(null);
+
+  useEffect(() => {
+    if (!job) return;
+    const anim = animateModalEnter(cardRef.current);
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (anim && typeof anim.revert === 'function') anim.revert();
+      else if (anim && typeof anim.pause === 'function') anim.pause();
+    };
+  }, [job?.id, onClose]);
 
   if (!job) return null;
 
@@ -29,7 +44,7 @@ export default function ReportScamModal({ job, onClose }) {
         jobId: job.id,
         reason: selectedReason,
         details,
-        reporterEmail
+        reporterEmail: ''
       });
       setIsSubmitted(true);
     } catch (err) {
@@ -40,60 +55,65 @@ export default function ReportScamModal({ job, onClose }) {
   };
 
   return (
-    <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-in fade-in duration-200 pointer-events-auto">
-      <div 
-        className="relative w-full max-w-md bg-slate-900 border border-rose-500/30 rounded-3xl shadow-glass-dark p-6 overflow-hidden animate-in zoom-in-95 duration-200"
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 bg-[#0f0f10]/80 z-50 flex items-center justify-center p-4 pointer-events-auto"
+      onClick={onClose}
+    >
+      <div
+        ref={cardRef}
+        className="relative w-full max-w-md bg-[#141415] border border-[#ededed]/[0.08] rounded-2xl shadow-2xl p-6 overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between pb-4 border-b border-white/10">
-          <div className="flex items-center gap-2 text-rose-400">
-            <ShieldAlert className="w-5 h-5" />
-            <h3 className="text-base font-bold text-white">Report Job Listing</h3>
+        <div className="flex items-center justify-between pb-4 border-b border-[#ededed]/[0.08]">
+          <div className="flex items-center gap-2 text-[#ededed]">
+            <ShieldAlert className="w-4 h-4 text-[#e5484d]" strokeWidth={1.5} />
+            <h3 className="text-base font-medium">Report job listing</h3>
           </div>
           <button
             onClick={onClose}
-            className="p-1 rounded-xl text-slate-400 hover:text-white hover:bg-white/10"
+            aria-label="Close report modal"
+            className="p-1.5 rounded-lg text-[#85858b] hover:text-[#ededed] hover:bg-[#19191b] cursor-pointer"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" strokeWidth={1.5} />
           </button>
         </div>
 
         {isSubmitted ? (
           <div className="py-8 text-center flex flex-col items-center gap-3">
-            <div className="w-12 h-12 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
-              <CheckCircle2 className="w-7 h-7" />
-            </div>
-            <h4 className="text-base font-bold text-white">Report Submitted</h4>
-            <p className="text-xs text-slate-400 max-w-xs">
-              Thank you for keeping JobRadar safe. Our automated anti-scam rule engine has flagged this listing for quarantine.
+            <CheckCircle2 className="w-6 h-6 text-[#4cc38a]" strokeWidth={1.5} />
+            <h4 className="text-base font-medium text-[#ededed]">Report submitted</h4>
+            <p className="text-[13px] text-[#a1a1a6] max-w-xs">
+              This listing has been recorded for review by the anti-scam rules engine.
             </p>
             <button
               onClick={onClose}
-              className="mt-2 px-5 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs hover:bg-emerald-400"
+              className="mt-2 px-5 py-2 rounded-lg bg-[#ededed] hover:bg-white text-[#141415] font-medium text-[13px] cursor-pointer"
             >
               Done
             </button>
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="mt-4 space-y-4">
-            <div className="p-3 rounded-xl bg-slate-800/60 border border-white/5 text-xs">
-              <span className="text-slate-400 block text-[10px] uppercase font-bold">Reporting listing:</span>
-              <span className="font-bold text-white block truncate">{job.title}</span>
-              <span className="text-slate-400 text-[11px]">{job.company}</span>
+            <div className="p-3 rounded-xl bg-[#19191b] border border-[#ededed]/[0.08] text-xs">
+              <span className="text-[#85858b] block mb-0.5">Listing</span>
+              <span className="font-medium text-[#ededed] block truncate text-[13px]">{job.title}</span>
+              <span className="text-[#a1a1a6]">{job.company}</span>
             </div>
 
             <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">
-                Select Violation Reason
+              <label className="block text-xs font-medium text-[#a1a1a6] mb-2">
+                Violation reason
               </label>
               <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
                 {REPORT_REASONS.map((reason) => (
                   <label
                     key={reason}
-                    className={`flex items-center gap-2 p-2 rounded-xl text-xs cursor-pointer border transition-all ${
+                    className={`flex items-center gap-2.5 p-2.5 rounded-lg text-xs cursor-pointer border transition-colors duration-150 ease-unslop ${
                       selectedReason === reason
-                        ? 'bg-rose-950/40 border-rose-500/50 text-rose-200'
-                        : 'bg-slate-800/30 border-white/5 text-slate-300 hover:bg-slate-800/70'
+                        ? 'bg-[#232325] border-[#e5484d]/50 text-[#ededed]'
+                        : 'bg-[#19191b] border-[#ededed]/[0.06] text-[#a1a1a6] hover:bg-[#232325]'
                     }`}
                   >
                     <input
@@ -102,42 +122,42 @@ export default function ReportScamModal({ job, onClose }) {
                       value={reason}
                       checked={selectedReason === reason}
                       onChange={() => setSelectedReason(reason)}
-                      className="text-rose-500 focus:ring-rose-500"
+                      className="accent-[#e5484d]"
                     />
-                    <span className="text-[11px] font-medium leading-tight">{reason}</span>
+                    <span className="leading-snug">{reason}</span>
                   </label>
                 ))}
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1">
-                Additional Evidence (Optional)
+              <label className="block text-xs font-medium text-[#a1a1a6] mb-1.5">
+                Additional details
               </label>
               <textarea
                 value={details}
                 onChange={(e) => setDetails(e.target.value)}
-                placeholder="Paste screenshots link, Telegram username, or recruiter messages..."
+                placeholder="Notes or recruiter handle"
                 rows={2}
-                className="w-full bg-slate-800 text-slate-100 placeholder-slate-500 text-xs p-2.5 rounded-xl border border-white/10 focus:outline-none focus:border-rose-500"
+                className="w-full bg-[#19191b] text-[#ededed] placeholder-[#85858b] text-[13px] p-3 rounded-lg border border-[#ededed]/[0.08] focus:outline-none focus:border-[#e5484d]/60"
               />
             </div>
 
-            <div className="flex items-center gap-2 pt-2 border-t border-white/10">
+            <div className="flex items-center gap-2 pt-3 border-t border-[#ededed]/[0.08]">
               <button
                 type="button"
                 onClick={onClose}
-                className="flex-1 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 text-xs font-semibold"
+                className="flex-1 py-2 rounded-lg bg-[#19191b] hover:bg-[#232325] text-[#a1a1a6] border border-[#ededed]/[0.08] text-[13px] font-medium cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="flex-1 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-lg shadow-rose-600/30"
+                className="flex-1 py-2 rounded-lg bg-[#e5484d] hover:bg-[#d13b40] text-white text-[13px] font-medium flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                <Send className="w-3.5 h-3.5" />
-                <span>{isSubmitting ? 'Submitting...' : 'Submit Report'}</span>
+                <Send className="w-4 h-4" strokeWidth={1.5} />
+                <span>{isSubmitting ? 'Submitting' : 'Submit report'}</span>
               </button>
             </div>
           </form>

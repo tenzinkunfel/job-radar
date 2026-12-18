@@ -26,3 +26,10 @@ dist-ssr
 # Environment variables
 .env
 .env.production
+
+# Local generated SQLite database files
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+backend/data/*.sqlite*

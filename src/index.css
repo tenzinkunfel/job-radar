@@ -3,131 +3,137 @@
 @tailwind utilities;
 
 :root {
-  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   color-scheme: dark;
+  --ease-unslop: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 html, body, #root {
   width: 100%;
   height: 100%;
+  height: 100dvh;
   margin: 0;
   padding: 0;
   overflow: hidden;
-  background-color: #0b0f19;
+  overflow-x: clip;
+  background-color: #141415;
+  color: #ededed;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
-/* ============================================================================
-   LEAFLET CUSTOM STYLING (Apple Maps / Minimalist CartoDB Look)
-   ============================================================================ */
+::selection {
+  background: rgba(76, 195, 138, 0.25);
+  color: #ededed;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 1.5px solid #4cc38a;
+  outline-offset: 2px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Leaflet map shell */
 .leaflet-container {
   width: 100%;
   height: 100%;
-  background: #0f172a !important;
+  background: #141415 !important;
   font-family: inherit;
 }
 
 .leaflet-control-zoom {
-  display: none !important; /* Clean Uber/Apple Maps look without ugly default zoom buttons */
+  display: none !important;
 }
 
 .leaflet-control-attribution {
-  background: rgba(15, 23, 42, 0.75) !important;
-  color: #94a3b8 !important;
-  font-size: 9px !important;
+  background: rgba(15, 15, 16, 0.88) !important;
+  color: #85858b !important;
+  font-size: 10px !important;
   border-radius: 6px !important;
   margin: 8px !important;
-  backdrop-filter: blur(8px) !important;
-  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  border: 1px solid rgba(237, 237, 237, 0.08) !important;
 }
 
 .leaflet-control-attribution a {
-  color: #38bdf8 !important;
+  color: #a1a1a6 !important;
 }
 
-/* Custom Marker Styling */
+/* Map markers */
 .radar-custom-marker {
   background: transparent;
   border: none;
 }
 
 .marker-pill {
-  transition: all 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.15);
+  transform: translate(-50%, -50%);
+  transition: border-color 150ms var(--ease-unslop), background-color 150ms var(--ease-unslop);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
 }
 
-.marker-pill:hover, .marker-pill.active {
-  transform: translateY(-4px) scale(1.12);
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5), 0 0 0 2px #10b981;
+.marker-pill:hover,
+.marker-pill.active {
   z-index: 1000 !important;
 }
 
-/* Google Maps Style User Location Beacon (Draggable) */
-.user-gps-pulse {
+/* Selected Landmark Pin (Calm cartographic anchor, draggable) */
+.landmark-anchor-pin {
   position: relative;
-  width: 24px;
-  height: 24px;
+  width: 20px;
+  height: 20px;
   cursor: grab !important;
-  cursor: -webkit-grab !important;
 }
 
-.user-gps-pulse:active {
+.landmark-anchor-pin:active {
   cursor: grabbing !important;
-  cursor: -webkit-grabbing !important;
 }
 
-.user-gps-pulse::before {
+.landmark-anchor-pin::before {
   content: '';
   position: absolute;
-  top: -14px;
-  left: -14px;
-  width: 52px;
-  height: 52px;
+  top: -8px;
+  left: -8px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
-  background: rgba(59, 130, 246, 0.4);
-  animation: pulsePing 2.2s cubic-bezier(0.2, 0.8, 0.4, 1) infinite;
+  background: rgba(76, 195, 138, 0.14);
+  border: 1px solid rgba(76, 195, 138, 0.35);
   pointer-events: none;
 }
 
-.user-gps-pulse::after {
+.landmark-anchor-pin::after {
   content: '';
   position: absolute;
-  top: 0;
-  left: 0;
-  width: 24px;
-  height: 24px;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
-  background: #2563eb;
-  border: 3.5px solid #ffffff;
-  box-shadow: 0 0 18px rgba(37, 99, 235, 0.95), 0 2px 8px rgba(0, 0, 0, 0.4);
+  background: #4cc38a;
+  border: 2.5px solid #0f0f10;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
 }
 
-@keyframes pulsePing {
-  0% {
-    transform: scale(0.35);
-    opacity: 0.95;
-  }
-  80%, 100% {
-    transform: scale(2.5);
-    opacity: 0;
-  }
+/* Neutral graphite surfaces */
+.panel-surface {
+  background: #141415;
+  border: 1px solid rgba(237, 237, 237, 0.08);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
 }
 
-/* Glassmorphism & Sheet UI */
-.glass-panel {
-  background: rgba(15, 23, 42, 0.82);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+.panel-surface-deep {
+  background: #0f0f10;
+  border: 1px solid rgba(237, 237, 237, 0.08);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
 }
 
-.glass-panel-light {
-  background: rgba(30, 41, 59, 0.7);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.06);
-}
-
-/* Custom Sleek Scrollbar */
+/* Scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -138,18 +144,18 @@ html, body, #root {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.15);
-  border-radius: 9999px;
+  background: rgba(237, 237, 237, 0.14);
+  border-radius: 6px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.28);
+  background: rgba(237, 237, 237, 0.26);
 }
 
-/* Touch action helpers */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
+
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;

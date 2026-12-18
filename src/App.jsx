@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { createScope, animate } from 'animejs';
+import { prefersReducedMotion } from './utils/motion';
 import MapView from './components/MapView';
 import SearchBar from './components/SearchBar';
 import RadiusSelector from './components/RadiusSelector';
@@ -8,135 +10,161 @@ import JobDetailModal from './components/JobDetailModal';
 import ReportScamModal from './components/ReportScamModal';
 import RadarScanEffect from './components/RadarScanEffect';
 import StatsPill from './components/StatsPill';
-import GpsLocateButton from './components/GpsLocateButton';
 import LocationPromptModal from './components/LocationPromptModal';
-import LocationPermissionBanner from './components/LocationPermissionBanner';
-import { useLiveLocation } from './hooks/useLiveLocation';
-import { fetchLiveNearbyJobs } from './services/jobsApi';
-import { reverseGeocode } from './services/geocodingService';
+import { fetchLiveNearbyJobs, fetchHiringNewsForCity } from './services/jobsApi';
+import { reverseGeocode, fetchSurroundingLandmarks } from './services/geocodingService';
 import { calculateDistanceMeters } from './services/jobService';
-import { Compass, CheckCircle2, Loader2, Target, Crosshair, MapPin } from 'lucide-react';
+import { Compass, CheckCircle2, Loader2, Target, MapPin, RefreshCw } from 'lucide-react';
+
+const DEFAULT_LANDMARK = {
+  name: 'Koramangala 4th Block, Bengaluru',
+  lat: 12.9352,
+  lon: 77.6245
+};
 
 export default function App() {
-  // 1. User's FIXED physical / calibrated coordinates (where the blue pin stays anchored)
-  const [userLocation, setUserLocation] = useState({
-    lat: 12.9352,
-    lon: 77.6245
+  const [selectedLandmark, setSelectedLandmark] = useState({
+    lat: DEFAULT_LANDMARK.lat,
+    lon: DEFAULT_LANDMARK.lon
   });
 
-  // 2. Map viewport camera center (updates freely as user pans around without moving the blue pin)
   const [viewportCenter, setViewportCenter] = useState({
-    lat: 12.9352,
-    lon: 77.6245
+    lat: DEFAULT_LANDMARK.lat,
+    lon: DEFAULT_LANDMARK.lon
   });
 
-  const [gpsAccuracy, setGpsAccuracy] = useState(150);
-  const [locationSource, setLocationSource] = useState('detecting');
-  const [currentLocationName, setCurrentLocationName] = useState('Detecting Location...');
-  const [selectedRadius, setSelectedRadius] = useState(25000); // 25km default
+  const [currentLocationName, setCurrentLocationName] = useState(DEFAULT_LANDMARK.name);
+  const [selectedRadius, setSelectedRadius] = useState(25000);
   const [searchQuery, setSearchQuery] = useState('');
   const [showFilters, setShowFilters] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
-  const [isLocating, setIsLocating] = useState(false);
   const [toastMessage, setToastMessage] = useState(null);
-  const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
+  const [isLandmarkModalOpen, setIsLandmarkModalOpen] = useState(false);
+  const [nearbyLandmarks, setNearbyLandmarks] = useState([]);
+  const [isLoadingLandmarks, setIsLoadingLandmarks] = useState(false);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [selectedCompanyFilter, setSelectedCompanyFilter] = useState('');
+  const [newsArticles, setNewsArticles] = useState([]);
+  const [isLoadingNews, setIsLoadingNews] = useState(false);
 
-  // Filters state
   const [filters, setFilters] = useState({
     experience: 'all',
     jobType: 'all',
+    source: 'all',
     verifiedOnly: false,
+    includeRemote: true,
     sortBy: 'distance'
   });
 
-  // Jobs data state
   const [jobs, setJobs] = useState([]);
+  const [feedMeta, setFeedMeta] = useState({
+    physicalCount: 0,
+    remoteCount: 0,
+    totalPoolCount: 0,
+    sourceStats: null
+  });
   const [selectedJob, setSelectedJob] = useState(null);
   const [detailedJob, setDetailedJob] = useState(null);
   const [reportingJob, setReportingJob] = useState(null);
   const [queryLatency, setQueryLatency] = useState(4);
-  const [querySource, setQuerySource] = useState('Real-Time Live Feed');
-
   const [flyToTrigger, setFlyToTrigger] = useState(0);
 
   const showToast = (msg) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3500);
+    setTimeout(() => setToastMessage(null), 3200);
   };
 
-  // Real-Time Job Fetching pipeline (triggered on user location update, radius/filter change)
-  const loadNearbyJobs = useCallback(async (lat, lon, radius, currentFilters, query) => {
+  const loadNearbyJobs = useCallback(async (lat, lon, radius, currentFilters, query, forceRefresh = false) => {
     setIsScanning(true);
     const startTime = performance.now();
     try {
       const radiusKm = Math.max(2, Math.round(radius / 1000));
-      const liveResults = await fetchLiveNearbyJobs({
+      const result = await fetchLiveNearbyJobs({
         lat,
         lon,
         radiusKm,
-        role: query && query.trim() ? query.trim() : 'developer'
+        includeRemote: currentFilters.includeRemote,
+        forceRefresh
       });
 
-      // Apply client-side filters
-      let processedJobs = [...liveResults];
+      let processedJobs = [...(result.jobs || [])];
 
       if (query && query.trim()) {
         const q = query.toLowerCase().trim();
         processedJobs = processedJobs.filter(j =>
           j.title.toLowerCase().includes(q) ||
           j.company.toLowerCase().includes(q) ||
+          (j.location_name && j.location_name.toLowerCase().includes(q)) ||
+          (j.ats_source && j.ats_source.toLowerCase().includes(q)) ||
           (j.tags && j.tags.some(t => t.toLowerCase().includes(q))) ||
           (j.description && j.description.toLowerCase().includes(q))
         );
       }
 
       if (currentFilters.experience && currentFilters.experience !== 'all') {
-        const exp = currentFilters.experience.toLowerCase();
-        processedJobs = processedJobs.filter(j =>
-          (j.experience_level || '').toLowerCase().includes(exp)
-        );
+        const exp = currentFilters.experience.toLowerCase().replace(/[^a-z0-9]/g, '');
+        processedJobs = processedJobs.filter(j => {
+          const jobExp = (j.experience_level || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+          return jobExp.includes(exp) ||
+            (exp.includes('entry') && (jobExp.includes('entry') || jobExp.includes('fresher') || jobExp.includes('junior'))) ||
+            (exp.includes('intern') && jobExp.includes('intern')) ||
+            (exp.includes('grad') && (jobExp.includes('grad') || jobExp.includes('entry')));
+        });
       }
 
       if (currentFilters.jobType && currentFilters.jobType !== 'all') {
-        const type = currentFilters.jobType.toLowerCase();
-        processedJobs = processedJobs.filter(j =>
-          (j.job_type || '').toLowerCase().includes(type)
-        );
+        const type = currentFilters.jobType.toLowerCase().replace(/[^a-z0-9]/g, '');
+        processedJobs = processedJobs.filter(j => {
+          const jobType = (j.job_type || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+          return jobType.includes(type) || type.includes(jobType);
+        });
       }
 
       if (currentFilters.verifiedOnly) {
         processedJobs = processedJobs.filter(j => j.is_verified === true && (j.scam_risk_score || 0) < 30);
       }
 
-      // Sorting
+      if (currentFilters.source && currentFilters.source !== 'all') {
+        const srcFilter = currentFilters.source.toLowerCase();
+        processedJobs = processedJobs.filter(j => {
+          const ats = (j.ats_source || '').toLowerCase();
+          const cat = (j.source_category || '').toLowerCase();
+          if (srcFilter === 'arbeitnow') return ats.includes('arbeitnow');
+          if (srcFilter === 'hacker news') return ats.includes('hacker news') || ats.includes('hn jobs');
+          if (srcFilter === 'oss') return cat === 'open source';
+          if (srcFilter === 'ats') return cat === 'official ats';
+          return true;
+        });
+      }
+
       if (currentFilters.sortBy === 'salary') {
         processedJobs.sort((a, b) => (b.salary_range || '').localeCompare(a.salary_range || ''));
       } else if (currentFilters.sortBy === 'risk') {
         processedJobs.sort((a, b) => (a.scam_risk_score || 0) - (b.scam_risk_score || 0));
       } else {
-        processedJobs.sort((a, b) => (a.distance_meters || 0) - (b.distance_meters || 0));
+        processedJobs.sort((a, b) => (a.distance_meters ?? Number.MAX_SAFE_INTEGER) - (b.distance_meters ?? Number.MAX_SAFE_INTEGER));
       }
 
       const latency = Math.max(4, Math.round(performance.now() - startTime));
       setJobs(processedJobs);
+      setFeedMeta({
+        physicalCount: processedJobs.filter(j => j.is_map_pinned).length,
+        remoteCount: processedJobs.filter(j => !j.is_map_pinned).length,
+        totalPoolCount: result.totalPoolCount || 0,
+        sourceStats: result.sourceStats || null
+      });
       setQueryLatency(latency);
-      setQuerySource('Live PostGIS / Feed');
     } catch (err) {
-      console.error('Failed to load real-time nearby jobs:', err);
+      console.error('Failed to load nearby jobs:', err);
     } finally {
-      setTimeout(() => setIsScanning(false), 450);
+      setTimeout(() => setIsScanning(false), 300);
     }
   }, []);
 
-  // Update FIXED User Location & recalculate all distances & commute times
-  const updateFixedUserLocation = useCallback(async (lat, lon, name = null, accuracy = null, shouldFly = true) => {
-    setUserLocation({ lat, lon });
+  const updateLandmarkLocation = useCallback(async (lat, lon, name = null, shouldFly = true) => {
+    setSelectedLandmark({ lat, lon });
     setViewportCenter({ lat, lon });
-    if (accuracy) setGpsAccuracy(accuracy);
     if (shouldFly) setFlyToTrigger(prev => prev + 1);
-
-    // Recalculate all distances and commute times relative to this calibrated fixed spot
-    loadNearbyJobs(lat, lon, selectedRadius, filters, searchQuery);
 
     if (name) {
       setCurrentLocationName(name);
@@ -144,95 +172,68 @@ export default function App() {
       const locName = await reverseGeocode(lat, lon);
       setCurrentLocationName(locName);
     }
-  }, [selectedRadius, filters, searchQuery, loadNearbyJobs]);
+  }, []);
 
-  // Handle manual calibration via draggable blue user pin
-  const handleUserPinDragEnd = useCallback((lat, lon) => {
-    updateFixedUserLocation(lat, lon, null, 25, false);
-    setLocationSource('manual');
-    showToast(`📍 Location calibrated: [${lat.toFixed(4)}, ${lon.toFixed(4)}]`);
-  }, [updateFixedUserLocation]);
+  const handleLandmarkPinDragEnd = useCallback((lat, lon) => {
+    updateLandmarkLocation(lat, lon, null, false);
+    showToast(`Landmark moved to ${lat.toFixed(4)}, ${lon.toFixed(4)}`);
+  }, [updateLandmarkLocation]);
 
-  // Handle locality picker selection (instant jump with map.flyTo)
-  const handleLocalitySelect = useCallback((hub) => {
-    updateFixedUserLocation(hub.lat, hub.lon, hub.name, 100, true);
-    setLocationSource('locality');
-    showToast(`🚀 Flying to ${hub.name}...`);
-  }, [updateFixedUserLocation]);
+  const handleLandmarkSelect = useCallback((landmark) => {
+    updateLandmarkLocation(landmark.lat, landmark.lon, landmark.name, true);
+    showToast(`Landmark set to ${landmark.name}`);
+  }, [updateLandmarkLocation]);
 
-  // Handle location ready from useLiveLocation
-  const handleLocationReady = useCallback((loc) => {
-    console.log("📍 Real Location Acquired:", loc);
-    setUserLocation({ lat: loc.lat, lon: loc.lon });
-    setViewportCenter({ lat: loc.lat, lon: loc.lon });
-    setGpsAccuracy(loc.accuracy);
-    setLocationSource(loc.source);
-    setFlyToTrigger(prev => prev + 1);
-
-    // Fetch jobs & calculate commute matrix
-    loadNearbyJobs(loc.lat, loc.lon, selectedRadius, filters, searchQuery);
-
-    // Reverse geocode locality
-    reverseGeocode(loc.lat, loc.lon).then(name => {
-      if (name) setCurrentLocationName(name);
-    });
-
-    if (loc.source === 'gps') {
-      showToast(`📍 High-Accuracy GPS Acquired (±${loc.accuracy}m)`);
-    } else if (loc.source === 'ip') {
-      showToast(`📍 Centered on your area: ${loc.city || 'Detected Area'}`);
-    }
-  }, [selectedRadius, filters, searchQuery, loadNearbyJobs]);
-
-  // Hook prompts for browser location permission and provides requestGpsPosition
-  const { permissionState, requestGpsPosition } = useLiveLocation(handleLocationReady);
-
-  // Map panning movement handler: ONLY updates viewportCenter, NEVER moves the blue user pin!
   const handleMapViewportChange = useCallback((lat, lon) => {
     setViewportCenter({ lat, lon });
   }, []);
 
-  // Re-fetch when radius, filters, or search query changes
+  // Re-fetch/filter when landmark, radius, filters, or search query changes
+  const loadWithFilters = useCallback(() => {
+    loadNearbyJobs(selectedLandmark.lat, selectedLandmark.lon, selectedRadius, filters, searchQuery);
+  }, [selectedRadius, filters, searchQuery, selectedLandmark.lat, selectedLandmark.lon, loadNearbyJobs]);
+
   useEffect(() => {
-    loadNearbyJobs(userLocation.lat, userLocation.lon, selectedRadius, filters, searchQuery);
-  }, [selectedRadius, filters, searchQuery, userLocation.lat, userLocation.lon, loadNearbyJobs]);
+    loadWithFilters();
+  }, [loadWithFilters]);
 
-  // Manual Locate Me button click
-  const handleLocateMe = async () => {
-    setIsLocating(true);
-    if (!navigator.geolocation) {
-      setIsLocating(false);
-      showToast('⚠️ Geolocation not supported by browser');
-      return;
-    }
+  useEffect(() => {
+    let cancelled = false;
+    setIsLoadingLandmarks(true);
+    setSelectedCompanyFilter('');
+    fetchSurroundingLandmarks(selectedLandmark.lat, selectedLandmark.lon, currentLocationName)
+      .then((results) => {
+        if (!cancelled) setNearbyLandmarks(results);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingLandmarks(false);
+      });
 
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        setIsLocating(false);
-        handleLocationReady({
-          lat: position.coords.latitude,
-          lon: position.coords.longitude,
-          accuracy: Math.round(position.coords.accuracy),
-          source: 'gps'
-        });
-      },
-      (error) => {
-        setIsLocating(false);
-        console.warn('GPS prompt error:', error.message);
-        setIsLocationModalOpen(true);
-      },
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
-    );
+    setIsLoadingNews(true);
+    fetchHiringNewsForCity(currentLocationName)
+      .then((articles) => {
+        if (!cancelled) setNewsArticles(articles);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingNews(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedLandmark.lat, selectedLandmark.lon, currentLocationName]);
+
+  const handleRefreshFeeds = () => {
+    showToast('Refreshing live job feeds');
+    loadNearbyJobs(selectedLandmark.lat, selectedLandmark.lon, selectedRadius, filters, searchQuery, true);
   };
 
-  // Re-center camera back to user pin
-  const handleRecenterOnUserPin = () => {
-    setViewportCenter(userLocation);
+  const handleRecenterOnLandmark = () => {
+    setViewportCenter(selectedLandmark);
     setFlyToTrigger(prev => prev + 1);
-    showToast('📍 Re-centered on your location');
+    showToast(`Centered on ${currentLocationName}`);
   };
 
-  // Filter change helper
   const handleFilterChange = (key, value) => {
     setFilters(prev => ({ ...prev, [key]: value }));
   };
@@ -241,145 +242,184 @@ export default function App() {
     setFilters({
       experience: 'all',
       jobType: 'all',
+      source: 'all',
       verifiedOnly: false,
+      includeRemote: true,
       sortBy: 'distance'
     });
     setSearchQuery('');
   };
 
-  const hasActiveFilters = filters.experience !== 'all' || filters.jobType !== 'all' || filters.verifiedOnly || filters.sortBy !== 'distance' || Boolean(searchQuery);
+  const topControlsRef = useRef(null);
+
+  useEffect(() => {
+    if (prefersReducedMotion() || !topControlsRef.current) return;
+    const scope = createScope({ root: topControlsRef }).add(() => {
+      animate('.top-bar-item', {
+        opacity: [0, 1],
+        translateY: [-8, 0],
+        duration: 360,
+        ease: 'outCubic',
+        onComplete: (anim) => {
+          for (const target of anim.targets || []) {
+            target.style.transform = '';
+          }
+        }
+      });
+    });
+    return () => scope.revert();
+  }, []);
+
+  const hasActiveFilters =
+    filters.experience !== 'all' ||
+    filters.jobType !== 'all' ||
+    filters.source !== 'all' ||
+    filters.verifiedOnly ||
+    !filters.includeRemote ||
+    filters.sortBy !== 'distance' ||
+    Boolean(searchQuery);
+
   const verifiedCount = jobs.filter(j => j.is_verified && (j.scam_risk_score || 0) < 30).length;
 
-  // Check if camera viewport is far from the user's fixed blue pin
   const pannedDistanceMeters = calculateDistanceMeters(
-    userLocation.lat,
-    userLocation.lon,
+    selectedLandmark.lat,
+    selectedLandmark.lon,
     viewportCenter.lat,
     viewportCenter.lon
   );
   const isPannedFar = pannedDistanceMeters > 3000;
 
+  const visibleJobs = selectedCompanyFilter
+    ? jobs.filter(j => (j.company || '').toLowerCase() === selectedCompanyFilter.toLowerCase())
+    : jobs;
+
   return (
-    <div className="relative w-full h-full min-h-screen overflow-hidden bg-slate-950 font-sans text-slate-100 select-none">
-      
-      {/* 1. Fullscreen Interactive Map Canvas (Blue pin stays 100% FIXED at userLocation) */}
+    <div className="relative w-full h-[100dvh] min-h-[100dvh] overflow-hidden bg-[#141415] font-sans text-[#ededed] select-none">
+      {/* Fullscreen interactive map canvas */}
       <MapView
-        userLocation={userLocation}
-        accuracy={gpsAccuracy}
+        userLocation={selectedLandmark}
         jobs={jobs}
         selectedJob={selectedJob}
         onSelectJob={(job) => {
           setSelectedJob(job);
           setDetailedJob(job);
         }}
+        onSelectCompany={(companyName, firstJob) => {
+          setSelectedCompanyFilter(companyName);
+          setSelectedJob(firstJob);
+        }}
         radiusMeters={selectedRadius}
         onMapCenterChange={handleMapViewportChange}
-        onUserPinDragEnd={handleUserPinDragEnd}
+        onUserPinDragEnd={handleLandmarkPinDragEnd}
         flyToTrigger={flyToTrigger}
       />
 
-      {/* 2. Radar Scan Sweep Animation */}
+      {/* Top scan progress bar */}
       <RadarScanEffect isScanning={isScanning} />
 
-      {/* 3. Floating Re-Center Button when user pans away from their blue pin */}
+      {/* Re-center button when panned far from selected landmark */}
       {isPannedFar && (
-        <div className="absolute bottom-28 sm:bottom-32 left-1/2 -translate-x-1/2 z-30 pointer-events-auto animate-in fade-in slide-in-from-bottom-2 duration-200">
+        <div
+          className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-30 pointer-events-auto transition-transform duration-200 ease-unslop ${
+            isSidebarOpen ? 'md:left-[calc(50%+192px)]' : ''
+          }`}
+        >
           <button
-            onClick={handleRecenterOnUserPin}
-            className="flex items-center gap-2 px-4 py-2 rounded-full bg-blue-600/90 hover:bg-blue-500 text-white font-bold text-xs shadow-xl shadow-blue-900/50 backdrop-blur-md border border-blue-400/40 transition-all active:scale-95"
+            onClick={handleRecenterOnLandmark}
+            className="flex items-center gap-2 px-4 py-2 rounded-lg panel-surface text-[#ededed] hover:bg-[#19191b] font-medium text-[13px] transition-colors duration-150 ease-unslop cursor-pointer"
           >
-            <Target className="w-4 h-4 text-blue-200 animate-spin-slow" />
-            <span>Re-center on My Location</span>
+            <Target className="w-4 h-4 text-[#4cc38a]" strokeWidth={1.5} />
+            <span>Re-center on landmark</span>
           </button>
         </div>
       )}
 
-      {/* 4. Floating Google Maps Style Crosshair Locate Button */}
-      <GpsLocateButton
-        onLocate={handleLocateMe}
-        isLocating={isLocating}
-        accuracy={gpsAccuracy}
-        source={locationSource}
-      />
-
-      {/* 5. Real-Time Scanning Pill (Top Indicator) */}
+      {/* Scanning indicator */}
       {isScanning && (
-        <div className="absolute top-20 inset-x-0 mx-auto w-max z-40 animate-in fade-in slide-in-from-top-3 duration-200 pointer-events-none">
-          <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-slate-900/90 backdrop-blur-md border border-emerald-500/40 text-xs font-semibold text-emerald-300 shadow-glass">
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
-            <span>Scanning area for jobs...</span>
+        <div
+          className={`absolute top-20 inset-x-0 mx-auto w-max z-40 pointer-events-none ${
+            isSidebarOpen ? 'md:pl-[384px]' : ''
+          }`}
+        >
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg panel-surface text-xs font-medium text-[#a1a1a6]">
+            <Loader2 className="w-4 h-4 animate-spin text-[#4cc38a]" strokeWidth={1.5} />
+            <span>Updating live feeds</span>
           </div>
         </div>
       )}
 
-      {/* 6. Top Toast Notification */}
+      {/* Status toast */}
       {toastMessage && (
-        <div className="absolute top-24 inset-x-0 mx-auto w-max max-w-sm z-40 animate-in fade-in slide-in-from-top-4 duration-300 pointer-events-auto">
-          <div className="flex items-center gap-2 px-4 py-2 rounded-2xl glass-panel shadow-glass-dark border border-blue-500/40 text-xs font-semibold text-blue-200">
-            <CheckCircle2 className="w-4 h-4 text-blue-400 shrink-0" />
+        <div
+          className={`absolute top-24 inset-x-0 mx-auto w-max max-w-sm z-40 pointer-events-auto ${
+            isSidebarOpen ? 'md:pl-[384px]' : ''
+          }`}
+        >
+          <div className="flex items-center gap-2 px-3.5 py-2 rounded-lg panel-surface-deep text-xs font-medium text-[#ededed]">
+            <CheckCircle2 className="w-4 h-4 text-[#4cc38a] shrink-0" strokeWidth={1.5} />
             <span>{toastMessage}</span>
           </div>
         </div>
       )}
 
-      {/* 7. Top Floating Navigation & Search Bar (Uber / Apple Maps Style) */}
-      <div className="absolute top-0 inset-x-0 p-3 sm:p-4 z-30 flex flex-col items-center gap-2 pointer-events-none">
-        
-        {/* Brand Header & Status Pill */}
-        <div className="w-full max-w-xl flex items-center justify-between pointer-events-auto">
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-2xl glass-panel shadow-glass border border-white/10">
-            <div className="w-6 h-6 rounded-lg bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center">
-              <Compass className="w-4 h-4 text-emerald-400 animate-spin" style={{ animationDuration: '10s' }} />
-            </div>
-            <span className="font-extrabold text-sm tracking-tight text-white">
-              Job<span className="text-emerald-400">Radar</span>
-            </span>
-            <span className="text-[9px] uppercase px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/30">
-              Live Feed
+      {/* Top navigation & search controls */}
+      <div
+        ref={topControlsRef}
+        className={`absolute top-0 inset-x-0 p-3 sm:p-4 z-30 flex flex-col items-center gap-2 pointer-events-none transition-[padding] duration-300 ease-unslop ${
+          isSidebarOpen ? 'md:pl-[384px]' : ''
+        }`}
+      >
+        {/* Header row */}
+        <div className="top-bar-item w-full max-w-xl flex items-center justify-between gap-2 pointer-events-auto">
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg panel-surface">
+            <Compass className="w-4 h-4 text-[#4cc38a]" strokeWidth={1.5} />
+            <span className="font-medium text-base leading-none tracking-tight text-[#ededed]">
+              JobRadar
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            {/* Accuracy Calibrate Quick Action Pill */}
+          <div className="flex items-center gap-2">
             <button
-              onClick={() => setIsLocationModalOpen(true)}
-              className="flex items-center gap-1 px-2.5 py-1.5 rounded-2xl glass-panel shadow-glass text-xs font-semibold text-blue-300 hover:text-white border border-blue-500/30 hover:border-blue-400 transition-all pointer-events-auto"
-              title="Calibrate exact location"
+              onClick={() => setIsLandmarkModalOpen(true)}
+              aria-label="Select landmark"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg panel-surface text-xs font-medium text-[#ededed] hover:bg-[#19191b] transition-colors duration-150 ease-unslop cursor-pointer"
+              title="Select landmark"
             >
-              <Crosshair className="w-3.5 h-3.5 text-blue-400" />
-              <span className="text-[11px] hidden sm:inline">Calibrate Spot</span>
+              <MapPin className="w-4 h-4 text-[#4cc38a]" strokeWidth={1.5} />
+              <span className="hidden sm:inline">Select landmark</span>
+            </button>
+
+            <button
+              onClick={handleRefreshFeeds}
+              disabled={isScanning}
+              aria-label="Refresh live feeds"
+              className="p-2 rounded-lg panel-surface text-[#a1a1a6] hover:text-[#ededed] hover:bg-[#19191b] transition-colors duration-150 ease-unslop cursor-pointer disabled:opacity-50"
+              title="Refresh live feeds"
+            >
+              <RefreshCw className={`w-4 h-4 ${isScanning ? 'animate-spin text-[#4cc38a]' : ''}`} strokeWidth={1.5} />
             </button>
 
             <StatsPill
               latencyMs={queryLatency}
               verifiedCount={verifiedCount}
-              source={querySource}
+              totalPool={feedMeta.totalPoolCount}
+              activeFeeds={feedMeta.sourceStats?.activeFeeds || 0}
             />
           </div>
         </div>
 
-        {/* Floating High-Visibility GPS Permission & Locality Banner */}
-        <LocationPermissionBanner
-          permissionState={permissionState}
-          source={locationSource}
-          onGrantGps={requestGpsPosition}
-          onOpenManualModal={() => setIsLocationModalOpen(true)}
-        />
-
-        {/* Floating Search Pill with Address Autocomplete & Quick Tech Hubs */}
+        {/* Search & dynamic nearby landmarks */}
         <SearchBar
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
-          onLocationSelect={handleLocalitySelect}
-          onLocateUser={requestGpsPosition}
-          isLocating={isLocating}
+          onLocationSelect={handleLandmarkSelect}
           currentLocationName={currentLocationName}
+          nearbyLandmarks={nearbyLandmarks}
+          isLoadingLandmarks={isLoadingLandmarks}
           toggleFilters={() => setShowFilters(!showFilters)}
           hasActiveFilters={hasActiveFilters}
-          jobCount={jobs.length}
         />
 
-        {/* Slide-down Filter Panel */}
         {showFilters && (
           <FilterBar
             filters={filters}
@@ -388,8 +428,7 @@ export default function App() {
           />
         )}
 
-        {/* Radius Selector Floating Pill */}
-        <div className="pointer-events-auto mt-0.5">
+        <div className="pointer-events-auto">
           <RadiusSelector
             selectedRadius={selectedRadius}
             onSelectRadius={setSelectedRadius}
@@ -397,10 +436,15 @@ export default function App() {
         </div>
       </div>
 
-      {/* 8. Draggable Apple Maps Style Bottom Drawer */}
+      {/* Left-docked job sidebar */}
       <JobBottomSheet
-        jobs={jobs}
+        jobs={visibleJobs}
+        newsArticles={newsArticles}
+        isLoadingNews={isLoadingNews}
+        currentLandmarkName={currentLocationName}
         selectedJob={selectedJob}
+        selectedCompanyFilter={selectedCompanyFilter}
+        onClearCompanyFilter={() => setSelectedCompanyFilter('')}
         onSelectJob={(job) => {
           setSelectedJob(job);
         }}
@@ -409,10 +453,11 @@ export default function App() {
           setDetailedJob(job);
         }}
         radiusMeters={selectedRadius}
+        onExpandRadius={setSelectedRadius}
         onReportScam={(job) => setReportingJob(job)}
+        onSidebarOpenChange={setIsSidebarOpen}
       />
 
-      {/* 9. Job Detail Modal */}
       {detailedJob && (
         <JobDetailModal
           job={detailedJob}
@@ -424,7 +469,6 @@ export default function App() {
         />
       )}
 
-      {/* 10. Report Scam Modal */}
       {reportingJob && (
         <ReportScamModal
           job={reportingJob}
@@ -432,16 +476,13 @@ export default function App() {
         />
       )}
 
-      {/* 11. Location Calibration & Accuracy Prompt Modal */}
       <LocationPromptModal
-        isOpen={isLocationModalOpen}
-        onClose={() => setIsLocationModalOpen(false)}
-        onLocateGPS={handleLocateMe}
-        isLocating={isLocating}
-        onSelectLocation={handleLocalitySelect}
+        isOpen={isLandmarkModalOpen}
+        onClose={() => setIsLandmarkModalOpen(false)}
+        onSelectLocation={handleLandmarkSelect}
         currentLocationName={currentLocationName}
-        source={locationSource}
-        accuracy={gpsAccuracy}
+        nearbyLandmarks={nearbyLandmarks}
+        isLoadingLandmarks={isLoadingLandmarks}
       />
     </div>
   );

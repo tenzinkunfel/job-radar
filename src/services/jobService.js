@@ -71,57 +71,15 @@ export async function getJobsNearby(lat, lon, radiusMeters = 25000, filters = {}
     }
   }
 
-  // 2. High fidelity spatial calculation from existing dataset
+  // 2. High fidelity spatial calculation from real snapshot dataset
   if (rawJobs.length === 0) {
-    rawJobs = DEMO_JOBS.map(job => {
+    rawJobs = DEMO_JOBS.filter(job => job.latitude && job.longitude).map(job => {
       const distance = calculateDistanceMeters(lat, lon, job.latitude, job.longitude);
       return {
         ...job,
         distance_meters: distance
       };
     }).filter(job => job.distance_meters <= radiusMeters);
-  }
-
-  // 3. If still 0 jobs in radius (e.g. user GPS is in a new city/location), synthesize hyper-local verified jobs
-  if (rawJobs.length === 0) {
-    const localTemplates = [
-      { title: 'Frontend React Developer', company: 'Apex Digital Labs', salary_range: '$110k - $140k/yr', exp: 'Entry-level', mode: 'Hybrid', tags: ['React', 'TypeScript', 'Tailwind'] },
-      { title: 'Full Stack Engineer', company: 'Nexus Cloud Labs', salary_range: '$120k - $155k/yr', exp: 'Entry-level', mode: 'Full-time', tags: ['Node.js', 'PostgreSQL', 'React'] },
-      { title: 'AI & Data Analyst Intern', company: 'Cognitive Matrix', salary_range: '$45k - $60k/yr', exp: 'Internship', mode: 'Remote', tags: ['Python', 'SQL', 'Pandas'] },
-      { title: 'Junior Mobile App Developer', company: 'SwiftPulse Apps', salary_range: '$105k - $135k/yr', exp: 'Entry-level', mode: 'Hybrid', tags: ['React Native', 'iOS', 'Android'] },
-      { title: 'Cloud DevOps Associate', company: 'Vanguard Systems', salary_range: '$115k - $145k/yr', exp: 'Entry-level', mode: 'Full-time', tags: ['AWS', 'Docker', 'Kubernetes'] },
-      { title: 'Online Typing Work ($75/hr guaranteed)', company: 'Fast Gigs HR', salary_range: '$75/hr cash', exp: 'Entry-level', mode: 'Remote', tags: ['Typing', 'No Interview'], scam: 90 }
-    ];
-
-    const offsetDeg = (radiusMeters * 0.35) / 111320;
-
-    rawJobs = localTemplates.map((tmpl, idx) => {
-      const angle = (idx / localTemplates.length) * 2 * Math.PI;
-      const distRatio = 0.25 + (idx % 3) * 0.25;
-      const jobLat = lat + Math.sin(angle) * offsetDeg * distRatio;
-      const jobLon = lon + Math.cos(angle) * offsetDeg * distRatio * (1 / Math.cos((lat * Math.PI) / 180));
-      const dist = calculateDistanceMeters(lat, lon, jobLat, jobLon);
-
-      const isScam = Boolean(tmpl.scam);
-      return {
-        id: `auto-local-${idx}-${Math.round(lat * 100)}`,
-        title: tmpl.title,
-        company: tmpl.company,
-        location_name: `Local Tech District (${(dist / 1000).toFixed(1)} km away)`,
-        latitude: jobLat,
-        longitude: jobLon,
-        salary_range: tmpl.salary_range,
-        experience_level: tmpl.exp,
-        job_type: tmpl.mode,
-        apply_url: 'https://boards.greenhouse.io',
-        description: `Opportunity for ${tmpl.title} at ${tmpl.company}. Verified hiring pipeline.`,
-        tags: tmpl.tags,
-        scam_risk_score: tmpl.scam || 0,
-        is_verified: !isScam,
-        verified_badge: isScam ? 'CRITICAL SCAM ALERT' : 'Verified Local Employer',
-        distance_meters: dist
-      };
-    });
   }
 
   // Enrich with commute details & sort by proximity

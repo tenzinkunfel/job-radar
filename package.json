@@ -8,11 +8,16 @@
     "build": "vite build",
     "preview": "vite preview",
     "ingest": "node scripts/ingest_jobs.js",
-    "fetch:jobs": "node scripts/fetch_live_jobs.js"
+    "fetch:jobs": "node scripts/fetch_live_jobs.js",
+    "backend": "node backend/server.js",
+    "backend:ingest": "node backend/cli.js ingest",
+    "backend:discover": "node backend/cli.js discover",
+    "backend:stats": "node backend/cli.js stats"
   },
   "dependencies": {
     "@maplibre/maplibre-gl-leaflet": "^0.1.4",
     "@supabase/supabase-js": "^2.49.1",
+    "animejs": "^5.1.0",
     "clsx": "^2.1.1",
     "leaflet": "^1.9.4",
     "lucide-react": "^0.475.0",

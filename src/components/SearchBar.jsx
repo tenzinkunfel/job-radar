@@ -1,180 +1,181 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Search, Navigation, SlidersHorizontal, MapPin, X, ChevronDown, Sparkles, Loader2, Compass, Zap } from 'lucide-react';
-import { POPULAR_LOCALITIES, INITIAL_HUBS } from '../data/demoJobs';
-import { searchAddressesAutocomplete } from '../services/geocodingService';
+import { Search, SlidersHorizontal, MapPin, X, ChevronDown, Loader2 } from 'lucide-react';
+import { INITIAL_HUBS } from '../data/demoJobs';
+import { searchLandmarksAutocomplete } from '../services/geocodingService';
 
 export default function SearchBar({
   searchQuery,
   onSearchChange,
   onLocationSelect,
-  onLocateUser,
-  isLocating,
   currentLocationName,
+  nearbyLandmarks = [],
+  isLoadingLandmarks = false,
   toggleFilters,
-  hasActiveFilters,
-  jobCount = 0
+  hasActiveFilters
 }) {
-  const [isOpenHubs, setIsOpenHubs] = useState(false);
-  const [addressInput, setAddressInput] = useState('');
-  const [addressSuggestions, setAddressSuggestions] = useState([]);
-  const [isSearchingAddress, setIsSearchingAddress] = useState(false);
+  const [isOpenLandmarks, setIsOpenLandmarks] = useState(false);
+  const [landmarkInput, setLandmarkInput] = useState('');
+  const [landmarkSuggestions, setLandmarkSuggestions] = useState([]);
+  const [isSearchingLandmark, setIsSearchingLandmark] = useState(false);
   const dropdownRef = useRef(null);
   const searchTimeoutRef = useRef(null);
 
   useEffect(() => {
     function handleClickOutside(event) {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
-        setIsOpenHubs(false);
+        setIsOpenLandmarks(false);
+      }
+    }
+    function handleKeyDown(event) {
+      if (event.key === 'Escape') {
+        setIsOpenLandmarks(false);
       }
     }
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, []);
 
-  // Debounced live address search
-  const handleAddressInputChange = (val) => {
-    setAddressInput(val);
+  const handleLandmarkInputChange = (val) => {
+    setLandmarkInput(val);
     if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
 
     if (val.trim().length < 2) {
-      setAddressSuggestions([]);
-      setIsSearchingAddress(false);
+      setLandmarkSuggestions([]);
+      setIsSearchingLandmark(false);
       return;
     }
 
-    setIsSearchingAddress(true);
+    setIsSearchingLandmark(true);
     searchTimeoutRef.current = setTimeout(async () => {
       try {
-        const results = await searchAddressesAutocomplete(val);
-        setAddressSuggestions(results);
+        const results = await searchLandmarksAutocomplete(val);
+        setLandmarkSuggestions(results);
       } catch (e) {
-        console.error('Autocomplete error:', e);
+        console.error('Landmark autocomplete error:', e);
       } finally {
-        setIsSearchingAddress(false);
+        setIsSearchingLandmark(false);
       }
-    }, 350);
+    }, 300);
   };
 
-  const handleLocalityClick = (hub) => {
-    onLocationSelect(hub);
-    setIsOpenHubs(false);
-    setAddressInput('');
-    setAddressSuggestions([]);
+  const handleLandmarkClick = (landmark) => {
+    onLocationSelect(landmark);
+    setIsOpenLandmarks(false);
+    setLandmarkInput('');
+    setLandmarkSuggestions([]);
   };
 
   return (
-    <div className="relative w-full max-w-xl mx-auto flex flex-col gap-1.5 z-30 pointer-events-auto">
-      {/* Top Main Floating Search Bar */}
-      <div className="flex items-center gap-2 p-1.5 rounded-2xl glass-panel shadow-glass border border-white/10">
-        
-        {/* Hub / City & Address Quick Picker */}
+    <div className="relative w-full max-w-xl mx-auto flex flex-col gap-2 z-30 pointer-events-auto">
+      {/* Main search bar */}
+      <div className="flex items-center gap-2 p-1.5 rounded-xl panel-surface">
+        {/* Landmark selector dropdown */}
         <div className="relative" ref={dropdownRef}>
           <button
-            onClick={() => setIsOpenHubs(!isOpenHubs)}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-200 text-xs font-semibold border border-white/5 transition-colors"
-            title="Set exact location or switch hub"
+            onClick={() => setIsOpenLandmarks(!isOpenLandmarks)}
+            className="flex items-center gap-2 px-3 py-2 rounded-lg bg-[#19191b] hover:bg-[#232325] text-[#ededed] text-[13px] font-medium border border-[#ededed]/[0.08] transition-colors duration-150 ease-unslop cursor-pointer"
+            title="Switch landmark"
           >
-            <MapPin className="w-3.5 h-3.5 text-emerald-400" />
-            <span className="max-w-[120px] truncate">
-              {currentLocationName ? currentLocationName.split(',')[0] : 'Bengaluru'}
+            <MapPin className="w-4 h-4 text-[#4cc38a] shrink-0" strokeWidth={1.5} />
+            <span className="max-w-[132px] truncate">
+              {currentLocationName ? currentLocationName.split(',')[0] : 'Select landmark'}
             </span>
-            <ChevronDown className="w-3 h-3 text-slate-400" />
+            <ChevronDown className="w-4 h-4 text-[#85858b] shrink-0" strokeWidth={1.5} />
           </button>
 
-          {/* Location & Address Picker Dropdown */}
-          {isOpenHubs && (
-            <div className="absolute top-full left-0 mt-2 w-84 sm:w-96 p-3 rounded-2xl glass-panel shadow-glass-dark border border-white/15 animate-in fade-in slide-in-from-top-2 duration-150 z-50">
-              
-              {/* Address Search Input */}
-              <div className="relative flex items-center mb-2.5">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none" />
+          {isOpenLandmarks && (
+            <div className="absolute top-full left-0 mt-2 w-80 sm:w-96 p-4 rounded-2xl panel-surface-deep z-50">
+              <div className="relative flex items-center mb-3">
+                <Search className="w-4 h-4 text-[#85858b] absolute left-3 pointer-events-none" strokeWidth={1.5} />
                 <input
                   type="text"
-                  value={addressInput}
-                  onChange={(e) => handleAddressInputChange(e.target.value)}
-                  placeholder="Type address, tech park, metro station..."
-                  className="w-full bg-slate-800/90 text-slate-100 placeholder-slate-400 text-xs pl-8 pr-7 py-2 rounded-xl border border-white/10 focus:outline-none focus:border-emerald-500"
+                  value={landmarkInput}
+                  onChange={(e) => handleLandmarkInputChange(e.target.value)}
+                  placeholder="Search landmarks or cities"
+                  className="w-full bg-[#19191b] text-[#ededed] placeholder-[#85858b] text-[13px] pl-9 pr-8 py-2 rounded-lg border border-[#ededed]/[0.08] focus:outline-none focus:border-[#4cc38a]/60"
                   autoFocus
                 />
-                {isSearchingAddress ? (
-                  <Loader2 className="w-3.5 h-3.5 text-emerald-400 absolute right-2.5 animate-spin" />
-                ) : addressInput ? (
+                {isSearchingLandmark ? (
+                  <Loader2 className="w-4 h-4 text-[#85858b] absolute right-3 animate-spin" strokeWidth={1.5} />
+                ) : landmarkInput ? (
                   <button
-                    onClick={() => handleAddressInputChange('')}
-                    className="absolute right-2 p-1 text-slate-400 hover:text-white"
+                    onClick={() => handleLandmarkInputChange('')}
+                    className="absolute right-2.5 p-1 text-[#85858b] hover:text-[#ededed] cursor-pointer"
                   >
-                    <X className="w-3 h-3" />
+                    <X className="w-4 h-4" strokeWidth={1.5} />
                   </button>
                 ) : null}
               </div>
 
-              {/* Suggestions from Nominatim */}
-              {addressSuggestions.length > 0 && (
-                <div className="space-y-1 mb-2.5 max-h-48 overflow-y-auto">
-                  <div className="px-1 text-[10px] font-bold text-emerald-400 uppercase tracking-wider mb-1">
-                    Matching Locations
+              {landmarkSuggestions.length > 0 && (
+                <div className="space-y-1 mb-3 max-h-48 overflow-y-auto">
+                  <div className="px-1 text-xs font-medium text-[#a1a1a6] mb-1">
+                    Matching landmarks
                   </div>
-                  {addressSuggestions.map((item, idx) => (
+                  {landmarkSuggestions.map((item, idx) => (
                     <button
                       key={idx}
-                      onClick={() => handleLocalityClick({ lat: item.lat, lon: item.lon, name: item.name })}
-                      className="w-full flex items-start gap-2 p-2 rounded-xl text-left text-xs hover:bg-emerald-500/20 text-slate-200 transition-colors border border-transparent hover:border-emerald-500/30"
+                      onClick={() => handleLandmarkClick({ lat: item.lat, lon: item.lon, name: item.name })}
+                      className="w-full flex items-start gap-2.5 p-2 rounded-lg text-left text-[13px] hover:bg-[#232325] text-[#ededed] transition-colors duration-150 ease-unslop cursor-pointer"
                     >
-                      <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                      <MapPin className="w-4 h-4 text-[#85858b] shrink-0 mt-0.5" strokeWidth={1.5} />
                       <div className="flex flex-col min-w-0">
-                        <span className="font-bold text-white truncate">{item.name}</span>
-                        <span className="text-[10px] text-slate-400 truncate">{item.displayName}</span>
+                        <span className="font-medium text-[#ededed] truncate">{item.name}</span>
+                        <span className="text-xs text-[#85858b] truncate">{item.displayName}</span>
                       </div>
                     </button>
                   ))}
                 </div>
               )}
 
-              {/* Popular Tech Hubs Quick Grid */}
-              <div className="pt-2 border-t border-white/10">
-                <div className="px-1 py-1 text-[11px] font-bold text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                  <span className="flex items-center gap-1.5">
-                    <Zap className="w-3.5 h-3.5 text-emerald-400" />
-                    Popular Tech Hubs (Instant Jump)
-                  </span>
-                  <span className="text-[10px] text-emerald-400 font-normal">Fly to Hub</span>
+              {/* Surrounding landmarks */}
+              <div className="pt-3 border-t border-[#ededed]/[0.08]">
+                <div className="px-1 pb-2 text-xs font-medium text-[#a1a1a6] flex items-center justify-between">
+                  <span>Surrounding landmarks</span>
+                  {isLoadingLandmarks && <Loader2 className="w-3.5 h-3.5 animate-spin text-[#85858b]" strokeWidth={1.5} />}
                 </div>
-                <div className="mt-1.5 grid grid-cols-2 gap-1.5">
-                  {POPULAR_LOCALITIES.map((hub) => {
-                    const isCurrent = currentLocationName && currentLocationName.toLowerCase().includes(hub.name.toLowerCase());
-                    return (
+
+                {nearbyLandmarks.length > 0 ? (
+                  <div className="grid grid-cols-2 gap-1.5 max-h-40 overflow-y-auto">
+                    {nearbyLandmarks.slice(0, 8).map((hub) => (
                       <button
-                        key={hub.name}
-                        onClick={() => handleLocalityClick(hub)}
-                        className={`flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left text-xs font-semibold transition-all border ${
-                          isCurrent
-                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 shadow-sm'
-                            : 'bg-white/5 hover:bg-emerald-500/15 hover:text-emerald-300 text-slate-200 border-white/5'
-                        }`}
+                        key={`${hub.name}-${hub.lat}`}
+                        onClick={() => handleLandmarkClick(hub)}
+                        className="flex items-center justify-between px-2.5 py-2 rounded-lg text-left text-xs font-medium transition-colors duration-150 ease-unslop border bg-[#19191b] hover:bg-[#232325] text-[#ededed] border-[#ededed]/[0.06] cursor-pointer"
+                        title={`${hub.name} (${hub.distanceLabel})`}
                       >
-                        <span className="truncate">{hub.name}</span>
-                        <span className="text-[9px] text-slate-400 px-1 py-0.2 rounded bg-black/30 shrink-0 ml-1">Go</span>
+                        <span className="truncate">{hub.shortName || hub.name}</span>
+                        <span className="text-[11px] font-mono tabular-nums text-[#85858b] shrink-0 ml-1.5">
+                          {hub.distanceLabel}
+                        </span>
                       </button>
-                    );
-                  })}
-                </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="px-1 py-2 text-xs text-[#85858b]">
+                    {isLoadingLandmarks ? 'Finding surrounding landmarks' : 'Search above to pick any landmark'}
+                  </div>
+                )}
               </div>
 
-              {/* Global Tech Hubs */}
-              <div className="pt-2 mt-2 border-t border-white/10">
-                <div className="px-1 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center justify-between">
-                  <span>Global Tech Metros</span>
-                  <Sparkles className="w-3 h-3 text-emerald-400" />
+              {/* Other cities & hubs */}
+              <div className="pt-3 mt-3 border-t border-[#ededed]/[0.08]">
+                <div className="px-1 pb-2 text-xs font-medium text-[#a1a1a6]">
+                  Other states and cities
                 </div>
-                <div className="mt-1 space-y-1 max-h-32 overflow-y-auto">
+                <div className="space-y-1 max-h-36 overflow-y-auto">
                   {INITIAL_HUBS.map((hub) => (
                     <button
                       key={hub.name}
-                      onClick={() => handleLocalityClick(hub)}
-                      className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left text-xs font-medium hover:bg-emerald-500/20 hover:text-emerald-300 text-slate-200 transition-colors"
+                      onClick={() => handleLandmarkClick(hub)}
+                      className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left text-xs font-medium hover:bg-[#232325] text-[#ededed] transition-colors duration-150 ease-unslop cursor-pointer"
                     >
-                      <span className="font-semibold">{hub.name.split('(')[0].trim()}</span>
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-slate-300">
+                      <span className="truncate pr-2">{hub.name}</span>
+                      <span className="text-[11px] text-[#85858b] shrink-0">
                         {hub.country}
                       </span>
                     </button>
@@ -185,65 +186,65 @@ export default function SearchBar({
           )}
         </div>
 
-        {/* Keyword Search Input */}
+        {/* Keyword search input */}
         <div className="relative flex-1 flex items-center">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+          <Search className="w-4 h-4 text-[#85858b] absolute left-2.5 pointer-events-none" strokeWidth={1.5} />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Search role, skills (React, Go, AI)..."
-            className="w-full bg-transparent pl-9 pr-8 py-2 text-xs font-medium text-slate-100 placeholder-slate-400 focus:outline-none"
+            placeholder="Search roles or companies"
+            className="w-full bg-transparent pl-9 pr-8 py-2 text-[13px] text-[#ededed] placeholder-[#85858b] focus:outline-none"
           />
           {searchQuery && (
             <button
               onClick={() => onSearchChange('')}
-              className="absolute right-2 p-1 rounded-full text-slate-400 hover:text-white hover:bg-white/10"
+              aria-label="Clear search query"
+              className="absolute right-2 p-1 rounded-md text-[#85858b] hover:text-[#ededed] hover:bg-[#232325] cursor-pointer"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-4 h-4" strokeWidth={1.5} />
             </button>
           )}
         </div>
 
-        {/* Filters Toggle Button */}
+        {/* Filters toggle */}
         <button
           onClick={toggleFilters}
-          className={`relative p-2 rounded-xl border transition-all ${
+          aria-label="Filters"
+          aria-expanded={hasActiveFilters}
+          className={`relative p-2 rounded-lg border transition-colors duration-150 ease-unslop cursor-pointer ${
             hasActiveFilters
-              ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow-sm shadow-emerald-500/30'
-              : 'bg-white/5 hover:bg-white/15 text-slate-200 border-white/5'
+              ? 'bg-[#232325] text-[#4cc38a] border-[#4cc38a]/50'
+              : 'bg-[#19191b] hover:bg-[#232325] text-[#a1a1a6] hover:text-[#ededed] border-[#ededed]/[0.08]'
           }`}
-          title="Toggle filters"
+          title="Filters"
         >
-          <SlidersHorizontal className="w-4 h-4" />
-          {hasActiveFilters && (
-            <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-slate-900 animate-ping-slow" />
-          )}
+          <SlidersHorizontal className="w-4 h-4" strokeWidth={1.5} />
         </button>
       </div>
 
-      {/* Quick Locality Chips (Instant Accurate Jumps) */}
-      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 px-1 mask-fade">
-        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider shrink-0 flex items-center gap-1 mr-0.5">
-          <Zap className="w-3 h-3 text-emerald-400 shrink-0" />
-          Hubs:
+      {/* Dynamic nearby landmarks bar */}
+      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 px-1">
+        <span className="text-xs text-[#85858b] shrink-0 mr-1">
+          Nearby
         </span>
-        {POPULAR_LOCALITIES.map((hub) => {
-          const isSelected = currentLocationName && currentLocationName.toLowerCase().includes(hub.name.toLowerCase());
-          return (
+        {nearbyLandmarks.length > 0 ? (
+          nearbyLandmarks.slice(0, 7).map((hub) => (
             <button
-              key={hub.name}
+              key={`${hub.name}-${hub.lat}`}
               onClick={() => onLocationSelect(hub)}
-              className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all border ${
-                isSelected
-                  ? 'bg-emerald-500 text-slate-950 border-emerald-400 font-bold shadow-md shadow-emerald-500/20 scale-105'
-                  : 'bg-slate-900/80 hover:bg-slate-800 text-slate-300 hover:text-white border-white/10 hover:border-emerald-500/40 backdrop-blur-md'
-              }`}
+              title={`${hub.name} (${hub.distanceLabel})`}
+              className="shrink-0 px-2.5 py-1 rounded-md text-xs font-medium transition-colors duration-150 ease-unslop border cursor-pointer bg-[#141415]/95 hover:bg-[#232325] text-[#ededed] border-[#ededed]/[0.08] flex items-center gap-1.5"
             >
-              {hub.name}
+              <span>{hub.shortName || hub.name}</span>
+              <span className="text-[11px] font-mono tabular-nums text-[#85858b]">{hub.distanceLabel}</span>
             </button>
-          );
-        })}
+          ))
+        ) : (
+          <span className="text-xs text-[#85858b]">
+            {isLoadingLandmarks ? 'Loading nearby landmarks' : 'Pick a landmark above'}
+          </span>
+        )}
       </div>
     </div>
   );

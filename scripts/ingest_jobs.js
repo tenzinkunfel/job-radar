@@ -1,4 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
+import { evaluateScamScore } from '../src/services/scamDetector.js';
+
+export { evaluateScamScore };
 
 // Load environment variables if available
 const SUPABASE_URL = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
@@ -12,81 +15,7 @@ if (SUPABASE_URL && SUPABASE_SERVICE_KEY) {
   console.warn("⚠️ No Supabase credentials found in environment (VITE_SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY). Running in dry-run/preview mode.");
 }
 
-/**
- * Anti-Scam Risk Rule Engine
- * Analyzes job description, company name, url, and email patterns
- * Computes a transparent 0-100 risk score and identifies specific flags
- */
-export function evaluateScamScore(job) {
-  let score = 0;
-  const flags = [];
-  const text = `${job.title || ''} ${job.description || ''} ${job.company_name || job.company || ''}`.toLowerCase();
-  const url = (job.url || job.apply_url || '').toLowerCase();
-
-  // 1. High-risk financial & deceptive phrases (+35 to +50 each)
-  const redFlagRules = [
-    { phrase: 'registration fee', score: 45, label: 'Demands upfront registration fee' },
-    { phrase: 'training deposit', score: 45, label: 'Requires training security deposit' },
-    { phrase: 'processing charge', score: 40, label: 'Asks for processing charge' },
-    { phrase: 'security deposit', score: 40, label: 'Requires security deposit' },
-    { phrase: 'typing task', score: 35, label: 'Generic high-risk data typing scheme' },
-    { phrase: 'telegram only', score: 40, label: 'Redirects to anonymous Telegram channel' },
-    { phrase: 'contact on telegram', score: 40, label: 'Telegram contact diversion' },
-    { phrase: 'whatsapp only', score: 35, label: 'Unverified WhatsApp recruitment' },
-    { phrase: 'crypto wallet', score: 40, label: 'Crypto wallet payment requirement' },
-    { phrase: 'guaranteed income without interview', score: 50, label: 'Unrealistic guarantee without interview' },
-    { phrase: 'pay to apply', score: 50, label: 'Demands payment to apply' }
-  ];
-
-  for (const rule of redFlagRules) {
-    if (text.includes(rule.phrase)) {
-      score += rule.score;
-      flags.push(rule.label);
-    }
-  }
-
-  // 2. Free / unverified email domain detection (+35)
-  const freeEmailProviders = ['@gmail.com', '@yahoo.com', '@hotmail.com', '@outlook.com', '@rediffmail.com'];
-  for (const provider of freeEmailProviders) {
-    if (text.includes(provider)) {
-      score += 35;
-      flags.push(`Uses free public email address (${provider}) instead of official domain`);
-      break;
-    }
-  }
-
-  // 3. Legitimate enterprise Applicant Tracking Systems (ATS) reduction (-30)
-  const trustedAts = [
-    { domain: 'lever.co', name: 'Lever ATS' },
-    { domain: 'greenhouse.io', name: 'Greenhouse ATS' },
-    { domain: 'workday.com', name: 'Workday Enterprise' },
-    { domain: 'ashbyhq.com', name: 'Ashby ATS' },
-    { domain: 'smartrecruiters.com', name: 'SmartRecruiters' },
-    { domain: 'breezy.hr', name: 'Breezy HR' },
-    { domain: 'workable.com', name: 'Workable ATS' }
-  ];
-
-  let trustedATSFound = false;
-  for (const ats of trustedAts) {
-    if (url.includes(ats.domain)) {
-      score = Math.max(0, score - 30);
-      flags.push(`Verified official hiring portal (${ats.name})`);
-      trustedATSFound = true;
-      break;
-    }
-  }
-
-  // Clamp score between 0 and 100
-  const finalScore = Math.min(100, Math.max(0, score));
-  const isVerified = finalScore < 30;
-
-  return {
-    score: finalScore,
-    isVerified,
-    flags,
-    trustedATS: trustedATSFound
-  };
-}
+// Anti-Scam Risk Rule Engine is imported from ../src/services/scamDetector.js
 
 /**
  * Geocode city/address using OpenStreetMap Nominatim

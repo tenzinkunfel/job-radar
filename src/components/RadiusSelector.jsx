@@ -1,5 +1,5 @@
 import React from 'react';
-import { Radar } from 'lucide-react';
+import { Compass } from 'lucide-react';
 
 const RADIUS_OPTIONS = [
   { label: '2 km', meters: 2000 },
@@ -11,22 +11,22 @@ const RADIUS_OPTIONS = [
 
 export default function RadiusSelector({ selectedRadius, onSelectRadius }) {
   return (
-    <div className="inline-flex items-center gap-1 p-1 rounded-2xl glass-panel shadow-glass text-xs font-medium">
-      <div className="flex items-center gap-1 px-2 py-1 text-slate-400">
-        <Radar className="w-3.5 h-3.5 text-emerald-400 animate-spin" style={{ animationDuration: '6s' }} />
-        <span className="hidden sm:inline font-semibold text-[11px] uppercase tracking-wider text-slate-300">Radius</span>
+    <div className="inline-flex items-center gap-1 p-1 rounded-xl panel-surface text-xs font-medium">
+      <div className="flex items-center gap-1.5 px-2 py-1 text-[#85858b]">
+        <Compass className="w-4 h-4 text-[#85858b]" strokeWidth={1.5} />
+        <span className="hidden sm:inline text-xs font-normal text-[#a1a1a6]">Radius</span>
       </div>
-      <div className="flex items-center gap-0.5">
+      <div className="flex items-center gap-1">
         {RADIUS_OPTIONS.map((opt) => {
           const isActive = selectedRadius === opt.meters;
           return (
             <button
               key={opt.meters}
               onClick={() => onSelectRadius(opt.meters)}
-              className={`px-2.5 py-1 rounded-xl transition-all duration-200 text-xs font-semibold ${
+              className={`px-2.5 py-1 rounded-lg text-xs font-mono tabular-nums transition-colors duration-150 ease-unslop cursor-pointer ${
                 isActive
-                  ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20 scale-105'
-                  : 'text-slate-300 hover:text-white hover:bg-white/10'
+                  ? 'bg-[#232325] text-[#ededed] border border-[#ededed]/15'
+                  : 'text-[#85858b] hover:text-[#ededed] hover:bg-[#19191b] border border-transparent'
               }`}
             >
               {opt.label}

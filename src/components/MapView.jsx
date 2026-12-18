@@ -1,32 +1,32 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState, useRef } from 'react';
 import { MapContainer, TileLayer, Marker, Circle, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import { Layers } from 'lucide-react';
 
 const MAP_STYLES = {
   osm: {
-    name: 'Standard (OSM)',
+    name: 'Standard',
     url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     subdomains: 'abc',
     maxZoom: 19
   },
   canvas: {
-    name: 'Minimal Light',
+    name: 'Minimal light',
     url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
     attribution: '&copy; Esri, HERE, Garmin, USGS',
     subdomains: '',
     maxZoom: 16
   },
   streets: {
-    name: 'Detailed Streets',
+    name: 'Streets',
     url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
     attribution: '&copy; Esri, HERE, Garmin, FAO, NOAA',
     subdomains: '',
     maxZoom: 18
   },
   satellite: {
-    name: 'Satellite View',
+    name: 'Satellite',
     url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
     attribution: '&copy; Esri, Maxar, Earthstar Geographics',
     subdomains: '',
@@ -34,7 +34,6 @@ const MAP_STYLES = {
   }
 };
 
-// Map Resize Handler to prevent glitch & gray-screen unloaded tiles
 function MapResizeHandler() {
   const map = useMap();
   useEffect(() => {
@@ -46,25 +45,70 @@ function MapResizeHandler() {
   return null;
 }
 
-// Fly-To Controller: Smoothly flies to new coordinates with { duration: 1.2 } at zoom 14
-function FlyToController({ center, triggerId }) {
+function FlyToLandmark({ coords, flyToTrigger }) {
   const map = useMap();
+  const prevTriggerRef = useRef(flyToTrigger);
+  const prevCoordsRef = useRef({ lat: coords?.lat, lon: coords?.lon });
+
   useEffect(() => {
-    if (center && center.lat && center.lon) {
-      map.flyTo([center.lat, center.lon], 14, { duration: 1.2 });
+    if (!coords?.lat || !coords?.lon) return;
+    const coordsChanged =
+      prevCoordsRef.current.lat !== coords.lat || prevCoordsRef.current.lon !== coords.lon;
+    const triggerChanged = prevTriggerRef.current !== flyToTrigger;
+
+    if (coordsChanged || triggerChanged) {
+      prevCoordsRef.current = { lat: coords.lat, lon: coords.lon };
+      prevTriggerRef.current = flyToTrigger;
+      map.flyTo([coords.lat, coords.lon], Math.max(map.getZoom(), 13), { duration: 1.1 });
+      map.invalidateSize();
     }
-  }, [center?.lat, center?.lon, triggerId, map]);
+  }, [coords?.lat, coords?.lon, flyToTrigger, map]);
   return null;
 }
 
-// Controller to programmatically focus selected job
+function RadiusZoomController({ center, radiusMeters }) {
+  const map = useMap();
+  const prevRadiusRef = useRef(radiusMeters);
+  const isFirstMount = useRef(true);
+
+  useEffect(() => {
+    if (!center || !center.lat || !center.lon || !radiusMeters) return;
+
+    if (isFirstMount.current) {
+      isFirstMount.current = false;
+      prevRadiusRef.current = radiusMeters;
+      return;
+    }
+
+    if (prevRadiusRef.current !== radiusMeters) {
+      prevRadiusRef.current = radiusMeters;
+      try {
+        const latLngCenter = L.latLng(center.lat, center.lon);
+        const bounds = latLngCenter.toBounds(radiusMeters * 2.3);
+        const leftPad = typeof window !== 'undefined' && window.innerWidth >= 768 ? 400 : 40;
+        map.flyToBounds(bounds, {
+          duration: 0.9,
+          easeLinearity: 0.25,
+          paddingTopLeft: [leftPad, 140],
+          paddingBottomRight: [40, 40],
+          maxZoom: 16
+        });
+      } catch (err) {
+        console.warn('Radius flyToBounds error:', err);
+      }
+    }
+  }, [radiusMeters, center?.lat, center?.lon, map]);
+
+  return null;
+}
+
 function JobFocusController({ selectedJob }) {
   const map = useMap();
   useEffect(() => {
     if (selectedJob && selectedJob.latitude && selectedJob.longitude) {
-      map.flyTo([selectedJob.latitude, selectedJob.longitude], Math.max(map.getZoom(), 15), {
+      map.flyTo([selectedJob.latitude, selectedJob.longitude], Math.max(map.getZoom(), 14), {
         animate: true,
-        duration: 1.2,
+        duration: 0.9,
         easeLinearity: 0.25
       });
     }
@@ -72,7 +116,6 @@ function JobFocusController({ selectedJob }) {
   return null;
 }
 
-// Map Events Handler to detect pan/drag completion (moveend) and canvas clicks
 function MapEventsHandler({ onLocationChange }) {
   useMapEvents({
     moveend: (e) => {
@@ -80,115 +123,117 @@ function MapEventsHandler({ onLocationChange }) {
       if (onLocationChange) {
         onLocationChange(center.lat, center.lng);
       }
-    },
-    click: (e) => {
-      if (onLocationChange) {
-        onLocationChange(e.latlng.lat, e.latlng.lng);
-      }
     }
   });
   return null;
 }
 
 /**
- * Minor Spiral Jitter (0.001 deg offset) to prevent marker overlap & stacking
- * Distributes overlapping coordinates along a smooth sunflower golden angle spiral
+ * Group jobs at the same company & office coordinate into a single clean employer pin
+ * so 59 roles at one office never scatter duplicate pins across streets and lakes.
  */
-function applySpiralJitter(jobsList) {
+function groupJobsForMapPins(jobsList) {
   if (!Array.isArray(jobsList)) return [];
-  const coordMap = new Map();
-  return jobsList.map((job) => {
-    const lat = Number(job.latitude || job.lat || 0);
-    const lon = Number(job.longitude || job.lon || 0);
-    if (!lat || !lon) return job;
 
-    const key = `${lat.toFixed(3)},${lon.toFixed(3)}`;
-    const count = coordMap.get(key) || 0;
-    coordMap.set(key, count + 1);
+  const companyClusters = new Map();
+  for (const job of jobsList) {
+    if (job.is_map_pinned === false || !job.latitude || !job.longitude) continue;
+    const lat = Number(job.latitude);
+    const lon = Number(job.longitude);
+    const companyKey = (job.company || 'Employer').trim().toLowerCase();
+    const key = `${companyKey}@${lat.toFixed(2)},${lon.toFixed(2)}`;
 
-    if (count === 0) return job;
+    if (!companyClusters.has(key)) {
+      companyClusters.set(key, {
+        key,
+        company: job.company || 'Employer',
+        lat,
+        lon,
+        jobs: [job]
+      });
+    } else {
+      companyClusters.get(key).jobs.push(job);
+    }
+  }
 
-    // Minor spiral offset (0.001 deg ~ 110m)
-    const angle = count * 2.39996; // Golden angle in radians (~137.5 deg)
-    const radius = 0.001 * Math.sqrt(count);
+  // Spread distinct companies that happen to share the exact same city center coordinate
+  const coordBuckets = new Map();
+  return Array.from(companyClusters.values()).map((cluster) => {
+    const coordKey = `${cluster.lat.toFixed(3)},${cluster.lon.toFixed(3)}`;
+    const idx = coordBuckets.get(coordKey) || 0;
+    coordBuckets.set(coordKey, idx + 1);
+
+    if (idx === 0) return cluster;
+
+    const angle = idx * 2.39996;
+    const radius = 0.0032 * Math.sqrt(idx);
     const latOffset = Math.sin(angle) * radius;
-    const lonOffset = (Math.cos(angle) * radius) / Math.cos((lat * Math.PI) / 180);
+    const lonOffset = (Math.cos(angle) * radius) / Math.cos((cluster.lat * Math.PI) / 180);
 
     return {
-      ...job,
-      latitude: lat + latOffset,
-      longitude: lon + lonOffset
+      ...cluster,
+      lat: cluster.lat + latOffset,
+      lon: cluster.lon + lonOffset
     };
   });
 }
 
-/**
- * Creates custom HTML divIcon for job markers
- */
-function createJobMarkerIcon(job, isSelected) {
-  const isScam = (job.scam_risk_score || 0) >= 50;
-  const isCaution = (job.scam_risk_score || 0) >= 20 && (job.scam_risk_score || 0) < 50;
+function createClusterMarkerIcon(cluster, isSelected) {
+  const count = cluster.jobs.length;
+  const primaryJob = cluster.jobs[0];
+  const maxRisk = Math.max(...cluster.jobs.map(j => j.scam_risk_score || 0));
+  const isScam = maxRisk >= 50 && count === 1;
+  const isCaution = maxRisk >= 20 && maxRisk < 50 && count === 1;
 
-  let salaryLabel = job.salary_range || job.salary || 'Apply';
-  if (salaryLabel.includes('-')) {
-    salaryLabel = salaryLabel.split('-')[0].trim();
-  }
+  const dotColor = isScam ? '#e5484d' : isCaution ? '#e5a00d' : '#4cc38a';
+  const borderStyle = isSelected
+    ? 'border-[#4cc38a] bg-[#232325]'
+    : 'border-[#ededed]/15 bg-[#141415] hover:bg-[#19191b]';
 
-  const badgeColor = isScam
-    ? 'bg-rose-600 text-white border-rose-400 ring-rose-500/50'
-    : isCaution
-    ? 'bg-amber-500 text-slate-950 border-amber-300 ring-amber-500/50'
-    : 'bg-slate-900 text-emerald-400 border-emerald-500/60 ring-emerald-500/30';
-
-  const glowClass = isSelected
-    ? 'ring-4 ring-emerald-400 scale-110 shadow-2xl z-50'
-    : 'hover:scale-105 shadow-lg';
+  const meta = count > 1
+    ? `${count} roles`
+    : (primaryJob.title || primaryJob.ats_source || 'Role');
 
   const html = `
-    <div class="marker-pill flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border ${badgeColor} ${glowClass} cursor-pointer select-none transition-all duration-200">
-      <span class="w-2 h-2 rounded-full ${isScam ? 'bg-rose-300 animate-ping' : isCaution ? 'bg-amber-300' : 'bg-emerald-400'}"></span>
-      <span class="max-w-[85px] truncate text-[11px] font-semibold">${job.company}</span>
-      <span class="text-[10px] opacity-85 px-1 py-0.2 rounded bg-white/10">${salaryLabel}</span>
+    <div class="marker-pill inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border ${borderStyle} text-[#ededed] cursor-pointer select-none whitespace-nowrap">
+      <span style="width:6px;height:6px;border-radius:9999px;background:${dotColor};flex-shrink:0;"></span>
+      <span class="max-w-[96px] truncate text-xs font-medium">${cluster.company}</span>
+      <span class="text-[11px] font-mono tabular-nums text-[#a1a1a6] max-w-[110px] truncate">${meta}</span>
     </div>
   `;
 
   return L.divIcon({
     className: 'radar-custom-marker',
     html,
-    iconSize: [120, 32],
-    iconAnchor: [60, 16]
+    iconSize: null,
+    iconAnchor: [0, 0]
   });
 }
 
-/**
- * Custom User Location Pin Icon (Google Maps Style Blue Pulse + Draggable Indicator)
- */
-export const userLocationIcon = L.divIcon({
+export const landmarkPinIcon = L.divIcon({
   className: 'radar-custom-marker',
-  html: `<div class="user-gps-pulse" title="Drag to manually calibrate your exact location"></div>`,
-  iconSize: [24, 24],
-  iconAnchor: [12, 12]
+  html: `<div class="landmark-anchor-pin" title="Selected landmark — drag to move"></div>`,
+  iconSize: [20, 20],
+  iconAnchor: [10, 10]
 });
 
 export default function MapView({
   userLocation,
-  accuracy,
   jobs = [],
   selectedJob,
   onSelectJob,
+  onSelectCompany,
   radiusMeters = 25000,
   onMapCenterChange,
   onUserPinDragEnd,
-  flyToTrigger
+  flyToTrigger = 0
 }) {
   const [mapStyleKey, setMapStyleKey] = useState('osm');
   const [showStyleMenu, setShowStyleMenu] = useState(false);
   const currentStyle = MAP_STYLES[mapStyleKey] || MAP_STYLES.osm;
 
-  const userCoords = useMemo(() => [userLocation.lat, userLocation.lon], [userLocation.lat, userLocation.lon]);
-  
-  // Apply anti-overlap spiral jitter to job markers
-  const jitteredJobs = useMemo(() => applySpiralJitter(jobs), [jobs]);
+  const landmarkCoords = useMemo(() => [userLocation.lat, userLocation.lon], [userLocation.lat, userLocation.lon]);
+  const clusters = useMemo(() => groupJobsForMapPins(jobs), [jobs]);
 
   const handleMarkerDragEnd = (e) => {
     const { lat, lng } = e.target.getLatLng();
@@ -202,8 +247,8 @@ export default function MapView({
   return (
     <div className="absolute inset-0 w-full h-full min-h-screen overflow-hidden z-0">
       <MapContainer
-        center={userCoords}
-        zoom={14}
+        center={landmarkCoords}
+        zoom={12}
         scrollWheelZoom={true}
         zoomControl={false}
         preferCanvas={true}
@@ -215,7 +260,6 @@ export default function MapView({
         markerZoomAnimation={true}
         className="w-full h-full min-h-screen overflow-hidden"
       >
-        {/* Zero-Watermark OpenStreetMap / Esri TileLayer with keepBuffer=12 */}
         <TileLayer
           key={mapStyleKey}
           url={currentStyle.url}
@@ -229,85 +273,72 @@ export default function MapView({
           updateWhenZooming={false}
         />
 
-        {/* Map Invalidation Handler */}
         <MapResizeHandler />
-
-        {/* Smooth FlyTo Controller */}
-        <FlyToController center={userLocation} triggerId={flyToTrigger} />
-
-        {/* Focus selected job */}
+        <FlyToLandmark coords={userLocation} flyToTrigger={flyToTrigger} />
+        <RadiusZoomController center={userLocation} radiusMeters={radiusMeters} />
         <JobFocusController selectedJob={selectedJob} />
-
-        {/* Real-time Map Movement Handler */}
         <MapEventsHandler onLocationChange={onMapCenterChange} />
 
-        {/* Radar Search Radius Circle Boundary */}
+        {/* Signature radar perimeter */}
         <Circle
-          center={userCoords}
+          center={landmarkCoords}
           radius={radiusMeters}
           pathOptions={{
-            color: '#10b981',
-            fillColor: '#10b981',
+            color: '#4cc38a',
+            fillColor: '#4cc38a',
             fillOpacity: 0.04,
             weight: 1.5,
             dashArray: '6, 6'
           }}
         />
 
-        {/* Precision Accuracy Boundary Circle */}
-        <Circle
-          center={userCoords}
-          radius={accuracy || 150}
-          pathOptions={{
-            color: '#007AFF',
-            fillColor: '#007AFF',
-            fillOpacity: 0.12,
-            weight: 1,
-            stroke: true
-          }}
-        />
-
-        {/* Draggable Blue User Location Marker (Exact Manual Calibration) */}
         <Marker
-          position={userCoords}
+          position={landmarkCoords}
           draggable={true}
           eventHandlers={{
             dragend: handleMarkerDragEnd
           }}
-          icon={userLocationIcon}
+          icon={landmarkPinIcon}
         />
 
-        {/* Job Marker Badges with Spiral Anti-Overlap Protection */}
-        {jitteredJobs.map((job) => {
-          const isSelected = selectedJob && selectedJob.id === job.id;
-          const markerIcon = createJobMarkerIcon(job, isSelected);
+        {clusters.map((cluster) => {
+          const isSelected = selectedJob && cluster.jobs.some(j => j.id === selectedJob.id);
+          const markerIcon = createClusterMarkerIcon(cluster, isSelected);
 
           return (
             <Marker
-              key={job.id}
-              position={[job.latitude, job.longitude]}
+              key={cluster.key}
+              position={[cluster.lat, cluster.lon]}
               icon={markerIcon}
               eventHandlers={{
-                click: () => onSelectJob(job)
+                click: () => {
+                  if (cluster.jobs.length === 1) {
+                    onSelectJob(cluster.jobs[0]);
+                  } else if (onSelectCompany) {
+                    onSelectCompany(cluster.company, cluster.jobs[0]);
+                  } else {
+                    onSelectJob(cluster.jobs[0]);
+                  }
+                }
               }}
             />
           );
         })}
       </MapContainer>
 
-      {/* Floating Map Theme Style Switcher (Top Right) */}
-      <div className="absolute top-20 right-4 z-20 pointer-events-auto flex flex-col items-end">
+      {/* Map style switcher */}
+      <div className="absolute top-16 right-4 z-20 pointer-events-auto flex flex-col items-end">
         <button
           onClick={() => setShowStyleMenu(!showStyleMenu)}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full glass-panel shadow-glass text-xs font-semibold text-slate-200 hover:text-white border border-white/10 hover:border-emerald-500/40 transition-all"
-          title="Switch Map Style"
+          className="flex items-center gap-2 px-3 py-1.5 rounded-lg panel-surface text-xs font-medium text-[#ededed] hover:bg-[#19191b] transition-colors duration-150 ease-unslop cursor-pointer"
+          title="Map style"
         >
-          <Layers className="w-3.5 h-3.5 text-emerald-400" />
-          <span className="text-[11px]">{currentStyle.name}</span>
+          <Layers className="w-4 h-4 text-[#a1a1a6]" strokeWidth={1.5} />
+          <span>{currentStyle.name}</span>
         </button>
 
         {showStyleMenu && (
-          <div className="mt-2 p-1.5 rounded-2xl glass-panel shadow-glass-dark border border-white/15 space-y-1 animate-in fade-in slide-in-from-top-2 duration-150">
+          <div className="mt-2 p-1.5 rounded-xl panel-surface-deep space-y-1 min-w-[140px]">
             {Object.entries(MAP_STYLES).map(([key, style]) => (
               <button
                 key={key}
@@ -315,10 +346,10 @@ export default function MapView({
                   setMapStyleKey(key);
                   setShowStyleMenu(false);
                 }}
-                className={`w-full flex items-center justify-between px-3 py-1.5 rounded-xl text-left text-xs font-medium transition-colors ${
+                className={`w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-left text-xs font-medium transition-colors duration-150 ease-unslop cursor-pointer ${
                   mapStyleKey === key
-                    ? 'bg-emerald-500 text-slate-950 font-bold'
-                    : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                    ? 'bg-[#232325] text-[#ededed]'
+                    : 'text-[#a1a1a6] hover:bg-[#19191b] hover:text-[#ededed]'
                 }`}
               >
                 <span>{style.name}</span>

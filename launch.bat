@@ -1,10 +1,18 @@
 @echo off
-title JobRadar Dev Server
+title Job Radar Launcher
 echo ===================================================
-echo   Starting JobRadar ("Uber for Jobs") Dev Server...
+echo   Starting Job Radar Dev Server...
 echo ===================================================
-set "PATH=C:\Program Files\nodejs;C:\Program Files\Git\cmd;%PATH%"
+echo.
 
-start http://localhost:5173/
-"C:\Program Files\nodejs\node.exe" "node_modules\vite\bin\vite.js" --host --port 5173
+cd /d "%~dp0"
+
+start "" /B npm.cmd run dev
+
+timeout /t 2 >nul
+start http://localhost:5173
+
+echo.
+echo Job Radar is running at: http://localhost:5173
+echo.
 pause

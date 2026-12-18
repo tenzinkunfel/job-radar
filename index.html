@@ -4,37 +4,31 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/radar-icon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>JobRadar — Discover Nearby Verified Jobs (Uber for Jobs)</title>
-    <meta name="description" content="Discover verified nearby jobs with real-time PostGIS radius search, CartoDB maps, automated anti-scam scoring, and instant commute estimations." />
-    
-    <!-- Google Fonts -->
+    <title>JobRadar — Spatial Job Discovery</title>
+    <meta name="description" content="Explore live roles from Hacker News, open job boards, and official company portals around any landmark." />
+
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-    
-    <!-- Leaflet CSS -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
   </head>
-  <body class="bg-slate-900 text-slate-100 antialiased overflow-hidden select-none touch-pan-x touch-pan-y">
+  <body class="bg-[#141415] text-[#ededed] antialiased overflow-hidden select-none touch-pan-x touch-pan-y">
     <div id="root"></div>
-    
-    <!-- Protocol safety check if opened directly as file:/// -->
-    <div id="file-protocol-warning" class="hidden fixed inset-0 z-50 bg-slate-950/95 flex items-center justify-center p-6 text-center">
-      <div class="max-w-md p-6 rounded-3xl bg-slate-900 border border-emerald-500/30 shadow-2xl">
-        <div class="w-12 h-12 mx-auto rounded-2xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center text-2xl font-bold mb-4">
-          🛰️
-        </div>
-        <h2 class="text-xl font-bold text-white mb-2">Launch JobRadar Dev Server</h2>
-        <p class="text-xs text-slate-300 mb-4 leading-relaxed">
-          Modern React + Vite applications cannot run directly via <code class="bg-black/40 px-1.5 py-0.5 rounded text-rose-300">file:///</code> in the browser due to security CORS policies.
+
+    <div id="file-protocol-warning" class="hidden fixed inset-0 z-50 bg-[#0f0f10]/95 flex items-center justify-center p-6 text-center">
+      <div class="max-w-md p-6 rounded-2xl bg-[#19191b] border border-[#ededed]/10">
+        <h2 class="text-lg font-medium text-[#ededed] mb-2">Launch JobRadar Dev Server</h2>
+        <p class="text-[13px] text-[#a1a1a6] mb-4 leading-relaxed">
+          This application requires a local HTTP server rather than <code class="font-mono bg-[#232325] px-1.5 py-0.5 rounded text-[#ededed]">file:///</code>.
         </p>
-        <div class="p-3 rounded-xl bg-slate-800/80 border border-white/10 text-left text-xs space-y-2 mb-4">
-          <p class="font-semibold text-emerald-300">👉 How to open:</p>
-          <p class="text-slate-300">1. Double-click <strong class="text-white">launch.bat</strong> in this folder</p>
-          <p class="text-slate-300">2. Or open <a href="http://localhost:5173/" class="text-emerald-400 underline font-bold">http://localhost:5173/</a> in your browser</p>
+        <div class="p-3 rounded-xl bg-[#232325] border border-[#ededed]/[0.08] text-left text-[13px] space-y-1.5 mb-4">
+          <p class="font-medium text-[#ededed]">How to open</p>
+          <p class="text-[#a1a1a6]">1. Run <strong class="text-[#ededed] font-medium">launch.bat</strong> in this folder</p>
+          <p class="text-[#a1a1a6]">2. Open <a href="http://localhost:5173/" class="text-[#4cc38a] underline">http://localhost:5173/</a></p>
         </div>
-        <a href="http://localhost:5173/" class="inline-block w-full py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs hover:bg-emerald-400">
-          Open http://localhost:5173/
+        <a href="http://localhost:5173/" class="inline-block w-full py-2.5 rounded-lg bg-[#ededed] text-[#141415] font-medium text-[13px] hover:bg-white">
+          Open localhost:5173
         </a>
       </div>
     </div>
